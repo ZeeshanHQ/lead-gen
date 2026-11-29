@@ -95,11 +95,11 @@ export default async function CallerQueuePage({
   ]);
 
   const verticalMarkets = allMarkets
-    .filter((m) => m.key === "realestate" || m.key === "hvac")
+    .filter((m) => m.approvedCount > 0 || m.leadCount > 0 || m.id === effectiveMarket.id)
     .map((m) => ({
       id: m.id,
       key: m.key,
-      name: m.key === "hvac" ? "HVAC Niche" : "Real Estate Niche",
+      name: formatShortNicheLabel(m),
       count: m.approvedCount ?? m.leadCount ?? 0,
     }));
 
