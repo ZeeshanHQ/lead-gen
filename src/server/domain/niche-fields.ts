@@ -391,6 +391,7 @@ export function getSmartFieldsForNiche(
     base = NICHE_SMART_FIELDS.hvac!;
   } else if (
     cat === "real_estate" ||
+    cat === "realestate" ||
     name.includes("real estate") ||
     name.includes("realtor") ||
     name.includes("broker") ||
