@@ -95,7 +95,15 @@ export default async function CallerQueuePage({
   ]);
 
   const verticalMarkets = allMarkets
-    .filter((m) => m.approvedCount > 0 || m.leadCount > 0 || m.id === effectiveMarket.id)
+    .filter(
+      (m) =>
+        m.tenantId === effectiveMarket.tenantId &&
+        (m.key === "realestate" ||
+          m.key === "hvac" ||
+          m.approvedCount > 0 ||
+          m.leadCount > 0 ||
+          m.id === effectiveMarket.id)
+    )
     .map((m) => ({
       id: m.id,
       key: m.key,

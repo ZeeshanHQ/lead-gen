@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { getDb } from "@/server/db/client";
 import { getActor } from "@/server/repo/settings";
+import { getActiveTeamMember } from "@/server/repo/team";
 import {
   getActiveContext,
   switchActiveMarket,
@@ -14,6 +15,20 @@ import {
   createTenantWorkspace,
   type CreateNicheInput,
 } from "@/server/repo/markets";
+
+async function requireNicheManager(db: Awaited<ReturnType<typeof getDb>>) {
+  const { activeMember } = await getActiveTeamMember(db);
+  if (
+    !activeMember ||
+    activeMember.id === "guest" ||
+    (activeMember.role !== "OWNER" &&
+      !activeMember.permissions.manageNiches &&
+      !activeMember.permissions.manageTeamAndSettings)
+  ) {
+    throw new Error("Only Owners or authorized managers can modify workspaces or niches.");
+  }
+  return activeMember;
+}
 
 async function setContextCookies(marketId: string, tenantId: string) {
   try {
@@ -67,6 +82,7 @@ export async function switchMarketAction(marketId: string) {
 export async function switchTenantAction(tenantId: string) {
   try {
     const db = await getDb();
+    await requireNicheManager(db);
     const actor = await getActor(db);
     const { tenant, market } = await switchActiveTenant(db, tenantId, actor);
     await setContextCookies(market.id, tenant.id);
@@ -81,6 +97,7 @@ export async function switchTenantAction(tenantId: string) {
 export async function createNicheAction(input: CreateNicheInput) {
   try {
     const db = await getDb();
+    await requireNicheManager(db);
     const actor = await getActor(db);
     const { market, ruleId } = await createMarketNiche(db, input, actor);
     await setContextCookies(market.id, market.tenantId);
@@ -103,6 +120,7 @@ export async function updateNicheAction(
 ) {
   try {
     const db = await getDb();
+    await requireNicheManager(db);
     const actor = await getActor(db);
     await updateMarketNiche(db, marketId, input, actor);
 
@@ -116,6 +134,7 @@ export async function updateNicheAction(
 export async function deleteNicheAction(marketId: string) {
   try {
     const db = await getDb();
+    await requireNicheManager(db);
     const actor = await getActor(db);
     const { nextMarketId } = await deleteMarketNiche(db, marketId, actor);
     const ctx = await getActiveContext(db);
@@ -138,6 +157,7 @@ export async function createTenantWorkspaceAction(input: {
 }) {
   try {
     const db = await getDb();
+    await requireNicheManager(db);
     const actor = await getActor(db);
     const { tenant, market } = await createTenantWorkspace(db, input, actor);
     await setContextCookies(market.id, tenant.id);

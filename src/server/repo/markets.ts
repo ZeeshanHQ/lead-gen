@@ -225,7 +225,12 @@ export async function getActiveContext(db: Db) {
   const savedTenantId = (settingsMap.get("active_tenant_id") as string) || "tenant_main";
   const savedMarketId = (settingsMap.get("active_market_id") as string) || "";
 
-  const targetTenantId = cookieIds.tenantId || savedTenantId || "tenant_main";
+  // Scoped members (e.g. Callers assigned to Real Estate) must stay locked to their allowed niche's tenant,
+  // never hijacked by another workspace's active_tenant_id.
+  const targetTenantId =
+    isScopedMember && scopedMarkets.length > 0
+      ? scopedMarkets[0]!.tenantId
+      : cookieIds.tenantId || savedTenantId || "tenant_main";
   const tenant = allTenants.find((t) => t.id === targetTenantId) ?? allTenants[0] ?? DEFAULT_TENANTS[0]!;
 
   const tenantMarketsRaw = allMarkets.filter((m) => m.tenantId === tenant.id);
@@ -239,7 +244,7 @@ export async function getActiveContext(db: Db) {
 
   let market =
     tenantMarkets.find((m) => m.id === targetMarketId || m.key === targetMarketId) ??
-    allMarkets.find((m) => m.id === targetMarketId || m.key === targetMarketId) ??
+    (isScopedMember ? undefined : allMarkets.find((m) => m.id === targetMarketId || m.key === targetMarketId)) ??
     tenantMarkets[0] ??
     allMarkets[0];
 
@@ -514,11 +519,6 @@ export async function createMarketNiche(
     })
     .returning();
 
-  await Promise.all([
-    writeSettingRaw(db, "active_tenant_id", tenantId),
-    writeSettingRaw(db, "active_market_id", marketRow!.id),
-  ]);
-
   await audit(db, {
     actor,
     action: "niche.created",
@@ -625,6 +625,13 @@ export async function deleteMarketNiche(
     throw new Error("Cannot delete the only remaining active niche.");
   }
 
+  const target = allActive.find((m) => m.id === marketId);
+  if (target && (target.approvedCount > 0 || target.reviewCount > 0)) {
+    throw new Error(
+      `Cannot archive "${target.name}" while it still has ${target.approvedCount + target.reviewCount} active CRM/review leads.`
+    );
+  }
+
   await db
     .update(markets)
     .set({ status: "ARCHIVED", updatedAt: new Date() })
@@ -683,11 +690,6 @@ export async function createTenantWorkspace(
     },
     actor
   );
-
-  await Promise.all([
-    writeSettingRaw(db, "active_tenant_id", newTenant.id),
-    writeSettingRaw(db, "active_market_id", market.id),
-  ]);
 
   await audit(db, {
     actor,
