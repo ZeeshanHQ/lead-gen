@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useTransition } from "react";
 import Link from "next/link";
@@ -148,12 +148,26 @@ function getSmartOpeningScript({
   researchSummary?: string | null;
 }): string {
   // 1. If an AI-researched battlecard already generated a tailored 15-second opening script, use it!
+  //    BUT only if the cached script actually matches the current niche — stale HVAC-era scripts
+  //    must be skipped so Real Estate callers never see a cross-niche script.
+  const lowerNiche = (nicheName || "").toLowerCase();
   const sourceText = researchSummary || cleanNotes || "";
   if (sourceText) {
-    const match = sourceText.match(/15-SECOND OPENING SCRIPT:\s*["“]?([^"”\n\r]+(?:\r?\n[^"”\n\r]+)*)["”]?/i);
+    const match = sourceText.match(/15-SECOND OPENING SCRIPT:\s*["\u201c]?([^"\u201d\n\r]+(?:\r?\n[^"\u201d\n\r]+)*)["\u201d]?/i);
     if (match && match[1]) {
-      const extracted = match[1].trim().replace(/^["“]|["”]$/g, "");
-      if (extracted.length > 20) return extracted;
+      const extracted = match[1].trim().replace(/^["\u201c]|["\u201d]$/g, "");
+      if (extracted.length > 20) {
+        const isRealEstateNiche = /real estate|property management|realty|realtor|brokerage|leasing/i.test(lowerNiche);
+        const isHvacNiche = /hvac|heating|air conditioning|cooling|plumbing|roofing|electric|contractor/i.test(lowerNiche);
+        const cachedIsHvac = /estimate follow-up|service dispatch|replacement bid|emergency service|after 5 pm|hvac|heating|cooling|roofing/i.test(extracted);
+        const cachedIsRealEstate = /property owner|tenant inquir|property management|brokerage|realtor/i.test(extracted);
+        const nicheMatch =
+          (isRealEstateNiche && cachedIsRealEstate && !cachedIsHvac) ||
+          (isHvacNiche && cachedIsHvac && !cachedIsRealEstate) ||
+          (!isRealEstateNiche && !isHvacNiche);
+        if (nicheMatch) return extracted;
+        // else: fall through to generate a fresh niche-matched script below
+      }
     }
   }
 
@@ -161,7 +175,6 @@ function getSmartOpeningScript({
   const firstName = contactName ? contactName.trim().split(/\s+/)[0] : null;
   const targetName = firstName || "there";
   const location = [city, state].filter(Boolean).join(", ") || "your area";
-  const lowerNiche = (nicheName || "").toLowerCase();
 
   if (/real estate|property management|realty|realtor|brokerage|leasing/i.test(lowerNiche)) {
     return `Hey ${targetName}, just trying to see — am I connected with the person who oversees property owner acquisitions and after-hours intake at ${companyName}, or did I get the wrong desk?
