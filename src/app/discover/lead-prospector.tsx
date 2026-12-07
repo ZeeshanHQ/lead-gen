@@ -782,11 +782,11 @@ export function LeadProspector({
     const kwStr = preset.keywords.join(", ");
     const negStr = preset.negativeKeywords.join(", ");
     const baselineGate: LeadGate = {
-      requirePhone: true,
+      requirePhone: !isProductMarketingActive,
       requireWebsite: true,
-      requireLocation: true,
+      requireLocation: !isProductMarketingActive,
       requireDecisionMaker: false,
-      requireEmail: false,
+      requireEmail: isProductMarketingActive,
       requireDirectPhone: false,
       requireBleedingAds: false,
       requireHighValueProperty: false,
@@ -1005,13 +1005,40 @@ export function LeadProspector({
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
 
+    // For Product Marketing, if user entered a custom Sub-Vertical / ICP and left the default seed keywords
+    // untouched, derive keywords directly from their custom ICP so old defaults never contaminate search results.
+    const defaultPmSeedSet = new Set([
+      "used car dealership",
+      "auto dealer",
+      "ecommerce brand",
+      "b2b saas company",
+      "digital agency",
+    ]);
+    const isUsingUneditedPmDefaults =
+      isProductMarketingActive &&
+      kwsArr.length > 0 &&
+      kwsArr.every((k) => defaultPmSeedSet.has(k.toLowerCase()));
+    const customSubParts =
+      editSubNiche &&
+      editSubNiche.toLowerCase() !== "product_marketing" &&
+      !editSubNiche.startsWith("pm_")
+        ? editSubNiche
+            .split(/[,;&|/]+/)
+            .map((s) => s.trim())
+            .filter((s) => s.length >= 3)
+        : [];
+    const effectiveKeywordsForRun =
+      isProductMarketingActive && customSubParts.length > 0 && (kwsArr.length === 0 || isUsingUneditedPmDefaults)
+        ? customSubParts
+        : kwsArr;
+
     // Launch non-blocking discovery action
     startLeadDiscoveryAction({
       targetCount: finalCount,
-      keywords: kwsArr,
+      keywords: effectiveKeywordsForRun,
       negativeKeywords: negsArr,
       subNiche: editSubNiche,
-      businessType: editBusinessType,
+      businessType: isProductMarketingActive ? "both" : editBusinessType,
       states: statesArr.length > 0 ? statesArr : ["TX"],
       cities: citiesArr,
       minScore: editMinScore,
@@ -1019,7 +1046,7 @@ export function LeadProspector({
       preferredGate,
       minEmployees: editMinEmployees,
       maxEmployees: editMaxEmployees,
-      minDoors: isHvacActive ? null : editMinDoors,
+      minDoors: isHvacActive || isProductMarketingActive ? null : editMinDoors,
       targetTitles: titlesArr,
       serviceOfferings: selectedOfferings,
     })
@@ -1615,7 +1642,25 @@ export function LeadProspector({
                   className="w-full bg-[#050507] border border-white/[0.1] rounded-xl px-3.5 py-2.5 text-zinc-100 focus:outline-none focus:border-zinc-400"
                 >
                   <option value="">All Verified {activeNicheName} Operators</option>
-                  {isHvacActive ? (
+                  {isProductMarketingActive ? (
+                    <>
+                      <option value="Digital Marketing Agency, Social Media Marketing">
+                        Digital Marketing &amp; Social Media Agencies
+                      </option>
+                      <option value="Content Creation Agency, YouTube Production Studio">
+                        Content Creation &amp; YouTube Channels / Studios
+                      </option>
+                      <option value="Used Car Dealership, Independent Auto Dealer">
+                        FBSniper — Used Car Dealers &amp; Marketplace Resellers
+                      </option>
+                      <option value="B2B SaaS Company, AI Automation Agency">
+                        Astraventa Voice — B2B SaaS &amp; AI Agencies
+                      </option>
+                      <option value="E-Commerce Brand, Online Retail Store">
+                        E-Commerce &amp; DTC Online Brands
+                      </option>
+                    </>
+                  ) : isHvacActive ? (
                     <>
                       <option value="hvac_replacement">
                         Residential AC &amp; Heating Replacement Contractors
@@ -1644,41 +1689,43 @@ export function LeadProspector({
                     </>
                   )}
                   <option value="__custom__">
-                    + Custom Sub-Vertical (Type your own)...
+                    + Custom Target ICP (Type your own)...
                   </option>
                 </select>
               )}
             </div>
 
-            <div className="md:col-span-3 space-y-1.5">
-              <label className="text-zinc-300 font-semibold block">
-                Focus Polarity
-              </label>
-              <div className="grid grid-cols-3 gap-1 bg-[#050507] p-1 rounded-xl border border-white/[0.1]">
-                {(
-                  [
-                    { val: "both", label: "Both" },
-                    { val: "residential", label: "Residential" },
-                    { val: "commercial", label: "Commercial" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.val}
-                    type="button"
-                    onClick={() => setEditBusinessType(opt.val)}
-                    className={`py-1.5 rounded-lg text-[11px] font-semibold transition ${
-                      editBusinessType === opt.val
-                        ? "bg-white text-black font-bold shadow-sm"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            {!isProductMarketingActive && (
+              <div className="md:col-span-3 space-y-1.5">
+                <label className="text-zinc-300 font-semibold block">
+                  Focus Polarity
+                </label>
+                <div className="grid grid-cols-3 gap-1 bg-[#050507] p-1 rounded-xl border border-white/[0.1]">
+                  {(
+                    [
+                      { val: "both", label: "Both" },
+                      { val: "residential", label: "Residential" },
+                      { val: "commercial", label: "Commercial" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => setEditBusinessType(opt.val)}
+                      className={`py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                        editBusinessType === opt.val
+                          ? "bg-white text-black font-bold shadow-sm"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            <div className="md:col-span-2 space-y-1.5">
+            <div className={isProductMarketingActive ? "md:col-span-4 space-y-1.5" : "md:col-span-2 space-y-1.5"}>
               <label className="text-zinc-300 font-semibold block">
                 Target US States
               </label>
@@ -1686,12 +1733,12 @@ export function LeadProspector({
                 type="text"
                 value={editStates}
                 onChange={(e) => setEditStates(e.target.value)}
-                placeholder="e.g. TX, FL, AZ, NC"
+                placeholder="e.g. TX, FL, CA, NY"
                 className="w-full bg-[#050507] border border-white/[0.1] rounded-xl px-3.5 py-2.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
               />
             </div>
 
-            <div className="md:col-span-3 space-y-1.5">
+            <div className={isProductMarketingActive ? "md:col-span-4 space-y-1.5" : "md:col-span-3 space-y-1.5"}>
               <label className="text-zinc-300 font-semibold block">
                 Target Cities <span className="text-zinc-500 font-normal">(Optional)</span>
               </label>
@@ -1699,7 +1746,7 @@ export function LeadProspector({
                 type="text"
                 value={editCities}
                 onChange={(e) => setEditCities(e.target.value)}
-                placeholder="e.g. Dallas, Miami, Scottsdale"
+                placeholder="e.g. Austin, Los Angeles, New York, Miami"
                 className="w-full bg-[#050507] border border-white/[0.1] rounded-xl px-3.5 py-2.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
               />
             </div>
@@ -1707,7 +1754,7 @@ export function LeadProspector({
 
           {/* Row 2: Custom Search Keywords + Scale & Team Size */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
-            <div className={isHvacActive ? "md:col-span-8 space-y-1.5" : "md:col-span-6 space-y-1.5"}>
+            <div className={isHvacActive || isProductMarketingActive ? "md:col-span-8 space-y-1.5" : "md:col-span-6 space-y-1.5"}>
               <label className="text-zinc-300 font-semibold block">
                 Custom Target ICP Keywords (Comma-separated)
               </label>
@@ -1715,7 +1762,11 @@ export function LeadProspector({
                 type="text"
                 value={editKeywords}
                 onChange={(e) => setEditKeywords(e.target.value)}
-                placeholder="e.g. residential property management company, real estate brokerage, luxury vacation rental management"
+                placeholder={
+                  isProductMarketingActive
+                    ? "e.g. digital marketing agency, social media marketing, content creation studio, b2b saas"
+                    : "e.g. residential property management company, real estate brokerage, luxury vacation rental management"
+                }
                 className="w-full bg-[#050507] border border-white/[0.1] rounded-xl px-3.5 py-2.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
               />
             </div>
@@ -1750,7 +1801,7 @@ export function LeadProspector({
               />
             </div>
 
-            {!isHvacActive && (
+            {!isHvacActive && !isProductMarketingActive && (
               <div className="md:col-span-2 space-y-1.5">
                 <label className="text-zinc-300 font-semibold block">
                   Min Doors / Units
@@ -1779,14 +1830,18 @@ export function LeadProspector({
                 value={editTargetTitles}
                 onChange={(e) => setEditTargetTitles(e.target.value)}
                 placeholder={
-                  isHvacActive
+                  isProductMarketingActive
+                    ? "Founder, Co-Founder, CEO, Agency Owner, Head of Growth, Creative Director"
+                    : isHvacActive
                     ? "Owner, Founder, President, Operations Manager, Service Manager"
                     : "Broker Owner, Founder, Managing Partner, Principal Broker, Director"
                 }
                 className="w-full bg-[#050507] border border-white/[0.1] rounded-xl px-3.5 py-2 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
               />
               <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                {(isHvacActive
+                {(isProductMarketingActive
+                  ? ["Founder", "Co-Founder", "CEO", "Agency Owner", "Head of Growth", "Marketing Director", "Creative Director"]
+                  : isHvacActive
                   ? ["Owner", "Founder", "President", "Operations Manager", "General Manager", "Service Manager"]
                   : ["Broker Owner", "Founder", "Managing Partner", "Principal Broker", "Director", "Operations Manager"]
                 ).map((titleChip) => {
@@ -1828,10 +1883,21 @@ export function LeadProspector({
 
             <div className="md:col-span-6 space-y-1.5">
               <label className="text-zinc-300 font-semibold block">
-                Core Service Offerings ({isHvacActive ? "HVAC Trade Focus" : "Real Estate Focus"})
+                {isProductMarketingActive
+                  ? "Product Focus & Target Segment"
+                  : `Core Service Offerings (${isHvacActive ? "HVAC Trade Focus" : "Real Estate Focus"})`}
               </label>
               <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-[#050507] border border-white/[0.1]">
-                {(isHvacActive
+                {(isProductMarketingActive
+                  ? [
+                      { key: "fbsniper", label: "FBSniper Fit" },
+                      { key: "astraventa_voice", label: "Astraventa Voice Fit" },
+                      { key: "digital_agencies", label: "Digital & Marketing Agencies" },
+                      { key: "content_creators", label: "Content & YouTube Creators" },
+                      { key: "b2b_saas", label: "B2B SaaS / Tech" },
+                      { key: "ecommerce_resellers", label: "E-Commerce & Resellers" },
+                    ]
+                  : isHvacActive
                   ? [
                       { key: "replacement", label: "AC & System Replacement" },
                       { key: "installation", label: "New HVAC Installation" },
@@ -1885,7 +1951,11 @@ export function LeadProspector({
                 type="text"
                 value={editNegativeKeywords}
                 onChange={(e) => setEditNegativeKeywords(e.target.value)}
-                placeholder="web design, digital marketing agency, seo agency, software vendor, directory, mortgage, title company"
+                placeholder={
+                  isProductMarketingActive
+                    ? "directory, job board, wikipedia, news publication, government, non-profit, real estate brokerage"
+                    : "web design, digital marketing agency, seo agency, software vendor, directory, mortgage, title company"
+                }
                 className="w-full bg-[#050507] border border-white/[0.1] rounded-xl px-3.5 py-2.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
               />
             </div>
@@ -1910,9 +1980,48 @@ export function LeadProspector({
           <div className="space-y-2 pt-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] uppercase tracking-wider font-semibold text-zinc-500 mr-1">
-                {isHvacActive ? "HVAC Quick-Fill Presets:" : "Real Estate Quick-Fill Presets:"}
+                {isProductMarketingActive
+                  ? "Product Marketing Quick-Fill Presets:"
+                  : isHvacActive
+                  ? "HVAC Quick-Fill Presets:"
+                  : "Real Estate Quick-Fill Presets:"}
               </span>
-              {(isHvacActive
+              {(isProductMarketingActive
+                ? [
+                    {
+                      label: "Digital Marketing & Social Media Agencies",
+                      kw: "digital marketing agency, social media marketing agency, performance marketing agency, creative marketing agency",
+                      sub: "product_marketing",
+                      bType: "both" as const,
+                      doors: null,
+                      offerings: ["digital_agencies", "astraventa_voice"],
+                    },
+                    {
+                      label: "Content Creation & YouTube Studios",
+                      kw: "content creation agency, youtube production agency, video marketing studio, creator management agency",
+                      sub: "product_marketing",
+                      bType: "both" as const,
+                      doors: null,
+                      offerings: ["content_creators", "astraventa_voice"],
+                    },
+                    {
+                      label: "FBSniper — Used Car Dealers & Resellers",
+                      kw: "used car dealership, independent auto dealer, pre owned cars lot, buy here pay here auto dealer",
+                      sub: "product_marketing",
+                      bType: "both" as const,
+                      doors: null,
+                      offerings: ["fbsniper", "ecommerce_resellers"],
+                    },
+                    {
+                      label: "Astraventa Voice — B2B SaaS & Tech",
+                      kw: "b2b saas company, ai automation agency, software consulting firm, lead generation agency",
+                      sub: "product_marketing",
+                      bType: "both" as const,
+                      doors: null,
+                      offerings: ["astraventa_voice", "b2b_saas"],
+                    },
+                  ]
+                : isHvacActive
                 ? [
                     {
                       label: "Residential AC & Heating Replacement",
@@ -2117,21 +2226,30 @@ export function LeadProspector({
                 <span>Qualification Criteria &amp; Must-Have Gate</span>
               </div>
               <p className="text-[11px] text-zinc-400 mt-0.5">
-                Select what every {isHvacActive ? "HVAC" : "Real Estate"} lead <strong className="text-zinc-200">must have</strong> to qualify and enter your CRM.
+                Select what every {isProductMarketingActive ? "Product Marketing" : isHvacActive ? "HVAC" : "Real Estate"} lead <strong className="text-zinc-200">must have</strong> to qualify and enter your CRM.
               </p>
             </div>
             <span className="text-[11px] text-emerald-400 font-semibold shrink-0">
-              {GATE_FIELDS.filter((f) => !(isHvacActive && f === "requireHighValueProperty") && gate[f]).length + (gate.customMustHaves?.length || 0)} Mandatory Rules Active
+              {GATE_FIELDS.filter(
+                (f) =>
+                  !((isHvacActive || isProductMarketingActive) && f === "requireHighValueProperty") &&
+                  !(isProductMarketingActive && f === "requireDirectPhone") &&
+                  gate[f]
+              ).length + (gate.customMustHaves?.length || 0)} Mandatory Rules Active
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {GATE_FIELDS.filter((f) => !(isHvacActive && f === "requireHighValueProperty")).map((field) => {
+            {GATE_FIELDS.filter(
+              (f) =>
+                !((isHvacActive || isProductMarketingActive) && f === "requireHighValueProperty") &&
+                !(isProductMarketingActive && f === "requireDirectPhone")
+            ).map((field) => {
               const active = gate[field];
               const meta = GATE_META[field];
               const displayLabel =
-                isHvacActive && field === "requireBleedingAds"
-                  ? "Active Ad Spend (Google Ads)"
+                (isHvacActive || isProductMarketingActive) && field === "requireBleedingAds"
+                  ? "Active Ad Spend (Google / Meta Ads)"
                   : meta.label;
               return (
                 <button
@@ -2250,7 +2368,14 @@ export function LeadProspector({
               </p>
             </div>
             <span className="text-[11px] text-cyan-400 font-semibold shrink-0">
-              {GATE_FIELDS.filter((f) => f !== "requirePhone" && f !== "requireWebsite" && !(isHvacActive && f === "requireHighValueProperty") && preferredGate[f]).length + (preferredGate.customMustHaves?.length || 0)} Preferred Signals Active
+              {GATE_FIELDS.filter(
+                (f) =>
+                  f !== "requirePhone" &&
+                  f !== "requireWebsite" &&
+                  !((isHvacActive || isProductMarketingActive) && f === "requireHighValueProperty") &&
+                  !(isProductMarketingActive && f === "requireDirectPhone") &&
+                  preferredGate[f]
+              ).length + (preferredGate.customMustHaves?.length || 0)} Preferred Signals Active
             </span>
           </div>
 
@@ -2259,13 +2384,14 @@ export function LeadProspector({
               (f) =>
                 f !== "requirePhone" &&
                 f !== "requireWebsite" &&
-                !(isHvacActive && f === "requireHighValueProperty")
+                !((isHvacActive || isProductMarketingActive) && f === "requireHighValueProperty") &&
+                !(isProductMarketingActive && f === "requireDirectPhone")
             ).map((field) => {
               const active = preferredGate[field];
               const meta = GATE_META[field];
               const displayLabel =
                 field === "requireBleedingAds"
-                  ? isHvacActive
+                  ? isHvacActive || isProductMarketingActive
                     ? "Running Paid Ads (Google / Meta)"
                     : "Running Paid Ads (Google / Meta / Zillow)"
                   : meta.label;
@@ -2410,7 +2536,11 @@ export function LeadProspector({
             <div className="min-w-0">
               <div className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">Focus &amp; Vertical</div>
               <div className="text-zinc-200 font-medium truncate">
-                {editSubNiche === "airbnb_active_hosts"
+                {isProductMarketingActive
+                  ? editSubNiche && editSubNiche !== "product_marketing"
+                    ? editSubNiche
+                    : "Product Marketing (Custom ICP)"
+                  : editSubNiche === "airbnb_active_hosts"
                   ? "Active Airbnb & Direct Hosts"
                   : editSubNiche === "airbnb_str_vrm" || editSubNiche === "airbnb_str"
                   ? "Vacation Rental Mgmt (24/7 AI)"
@@ -2906,8 +3036,50 @@ export function LeadProspector({
                       </div>
                     )}
 
-                    {/* Phone Number (1-Click Copy, No External Dial Trigger) */}
-                    {phone ? (
+                    {/* Primary Contact Block: Email-First for Product Marketing, Phone-First for Cold Calling */}
+                    {isProductMarketingActive ? (
+                      email ? (
+                        <button
+                          type="button"
+                          onClick={() => copyPhone(email, lead.id)}
+                          className="flex items-center justify-between w-full p-2.5 rounded-lg bg-[#09090b] hover:bg-zinc-900 border border-violet-500/30 hover:border-violet-400/60 text-xs transition cursor-pointer text-left group"
+                          title="Click to copy business email"
+                        >
+                          <div className="font-mono text-violet-300 group-hover:text-violet-200 font-semibold flex items-center gap-1.5 min-w-0">
+                            <Mail className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                            <span className="truncate">{email}</span>
+                          </div>
+                          <div className="text-zinc-400 group-hover:text-white flex items-center gap-1 text-[11px] shrink-0 ml-2">
+                            {copiedPhoneId === lead.id ? (
+                              <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Copied!</span>
+                              </span>
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+                        </button>
+                      ) : gate.requirePhone && phone ? (
+                        <button
+                          type="button"
+                          onClick={() => copyPhone(phone, lead.id)}
+                          className="flex items-center justify-between w-full p-2.5 rounded-lg bg-[#09090b] hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 text-xs transition cursor-pointer text-left group"
+                          title="Click to copy phone number"
+                        >
+                          <div className="font-mono text-emerald-400 group-hover:text-emerald-300 font-bold flex items-center gap-1.5">
+                            <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span>{phone}</span>
+                          </div>
+                          <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                        </button>
+                      ) : (
+                        <div className="text-[11px] text-zinc-400 p-2 rounded bg-[#09090b]/60 border border-zinc-800/60 flex items-center gap-1.5">
+                          <Globe className="w-3 h-3 text-emerald-400 shrink-0" />
+                          <span>Verified website match (open site to view contact form)</span>
+                        </div>
+                      )
+                    ) : phone ? (
                       <button
                         type="button"
                         onClick={() => copyPhone(phone, lead.id)}
@@ -2937,7 +3109,7 @@ export function LeadProspector({
 
                     {/* Verified Signals (Dynamic & Niche-Agnostic) */}
                     <div className="flex flex-wrap gap-1.5 text-[10px]">
-                      {phone && (
+                      {!isProductMarketingActive && phone && (
                         (lead as any).hasDirectContact || lead.facts?.direct_mobile_found?.value === "YES" ? (
                           <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold inline-flex items-center gap-1">
                             <Check className="w-2.5 h-2.5" />
@@ -2950,22 +3122,22 @@ export function LeadProspector({
                           </span>
                         )
                       )}
-                      {lead.facts?.str_vacation_rental?.value === "YES" && (
+                      {!isProductMarketingActive && lead.facts?.str_vacation_rental?.value === "YES" && (
                         <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40 font-semibold inline-flex items-center gap-1">
                           <span>Airbnb / STR Portfolio</span>
                         </span>
                       )}
-                      {lead.facts?.commercial?.value === "YES" && lead.facts?.residential?.value !== "YES" && (
+                      {!isProductMarketingActive && lead.facts?.commercial?.value === "YES" && lead.facts?.residential?.value !== "YES" && (
                         <span className="px-2 py-0.5 rounded bg-cyan-950/60 text-cyan-300 border border-cyan-800/60 font-semibold inline-flex items-center gap-1">
                           <span>Commercial Focus</span>
                         </span>
                       )}
-                      {lead.facts?.residential?.value === "YES" && lead.facts?.commercial?.value !== "YES" && (
+                      {!isProductMarketingActive && lead.facts?.residential?.value === "YES" && lead.facts?.commercial?.value !== "YES" && (
                         <span className="px-2 py-0.5 rounded bg-teal-950/60 text-teal-300 border border-teal-800/60 font-semibold inline-flex items-center gap-1">
                           <span>Residential Focus</span>
                         </span>
                       )}
-                      {lead.facts?.doors_managed?.value && lead.facts.doors_managed.value !== "UNKNOWN" && (
+                      {!isProductMarketingActive && lead.facts?.doors_managed?.value && lead.facts.doors_managed.value !== "UNKNOWN" && (
                         <span className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-200 border border-zinc-700 font-semibold inline-flex items-center gap-1">
                           <span>~{lead.facts.doors_managed.value} Doors/Listings</span>
                         </span>

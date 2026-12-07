@@ -49,27 +49,35 @@ export function buildColdCallerBattlecard(params: {
   const lowerNiche = nicheName.toLowerCase();
   const kwList = (params.keywords || []).map((k) => k.toLowerCase());
 
+  const isProductMarketing =
+    /product\s*marketing|fbsniper|astraventa\s*voice/i.test(lowerNiche);
+
   const isHvac =
-    /hvac|heating|air conditioning|cooling|plumbing|roofing|electric|contractor/i.test(lowerNiche) ||
-    kwList.some((k) => /hvac|heating|cooling|plumbing|roofing|electric/i.test(k));
+    !isProductMarketing &&
+    (/hvac|heating|air conditioning|cooling|plumbing|roofing|electric|contractor/i.test(lowerNiche) ||
+      kwList.some((k) => /\b(hvac|heating|cooling|plumbing|roofing|electric)\b/i.test(k)));
 
   const isRealEstate =
-    /real estate|property management|realty|realtor|brokerage|leasing/i.test(lowerNiche) ||
-    kwList.some((k) => /real estate|property|realty|rental|tenant|listing/i.test(k));
+    !isProductMarketing &&
+    (/real estate|property management|realty|realtor|brokerage|leasing/i.test(lowerNiche) ||
+      kwList.some((k) => /\b(real estate|property management|realty|realtor|brokerage|rental|tenant|listing)\b/i.test(k)));
 
   const isMedical =
-    /medical|clinic|healthcare|doctor|physician|dental|dentist|wellness/i.test(lowerNiche) ||
-    kwList.some((k) => /clinic|patient|dental|medical|health/i.test(k));
+    !isProductMarketing &&
+    (/medical|clinic|healthcare|doctor|physician|dental|dentist|wellness/i.test(lowerNiche) ||
+      kwList.some((k) => /\b(clinic|patient|dental|medical|health)\b/i.test(k)));
 
   const isLegal =
-    /law|legal|attorney|lawyer/i.test(lowerNiche) ||
-    kwList.some((k) => /law|legal|attorney/i.test(k));
+    !isProductMarketing &&
+    (/\b(law|legal|attorney|lawyer)\b/i.test(lowerNiche) ||
+      kwList.some((k) => /\b(law|legal|attorney)\b/i.test(k)));
 
   const f = params.facts;
   const isStrAirbnb =
-    f.str_vacation_rental?.value === "YES" ||
-    /airbnb|short-term rental|vacation rental|co-host|str|guesty|hostaway|hospitable|vrbo/i.test(lowerNiche) ||
-    kwList.some((k) => /airbnb|short-term rental|vacation rental|co-host|guesty|hostaway|hospitable|vrbo|concierge/i.test(k));
+    !isProductMarketing &&
+    (f.str_vacation_rental?.value === "YES" ||
+      /\b(airbnb|short[- ]term rental|vacation rental|co-?host|str|guesty|hostaway|hospitable|vrbo)\b/i.test(lowerNiche) ||
+      kwList.some((k) => /\b(airbnb|short[- ]term rental|vacation rental|co-?host|str|guesty|hostaway|hospitable|vrbo|concierge)\b/i.test(k)));
   const hasReplacement = f.replacement?.value === "YES" || f.installation?.value === "YES";
   const hasFinancing = f.financing?.value === "YES";
   const isHiring = f.hiring?.value === "YES";
@@ -107,7 +115,10 @@ export function buildColdCallerBattlecard(params: {
     bullets.push(`🏡 High-Ticket Inventory: Average Property Value ${avgPropertyVal} (High Commission Potential)`);
   }
 
-  if (isStrAirbnb) {
+  if (isProductMarketing) {
+    const icpSnippet = params.keywords && params.keywords.length > 0 ? params.keywords.slice(0, 3).join(", ") : "Custom Product ICP";
+    bullets.push(`Product Marketing ICP Match: ${icpSnippet}`);
+  } else if (isStrAirbnb) {
     bullets.push(`🌙 24/7 AI Concierge Fit: Multi-listing STR / Vacation Rental operator needing after-hours guest & booking voice automation`);
   } else if (isRealEstate) {
     bullets.push(`Focus: Verified Real Estate & Property Management Services`);
@@ -136,7 +147,10 @@ export function buildColdCallerBattlecard(params: {
     : "";
 
   let script: string;
-  if (isStrAirbnb) {
+  if (isProductMarketing) {
+    const icpHook = params.keywords && params.keywords.length > 0 ? params.keywords[0] : "growth";
+    script = `Hi ${dmName ? dmName.split(" ")[0] : "there"}, noticed ${params.companyName} in ${location} (${icpHook})${repHook}. Reaching out to share how our product can help your team save hours and capture more revenue — open to a quick 2-minute overview?`;
+  } else if (isStrAirbnb) {
     script = `${targetGreeting}, calling about ${params.companyName} in ${location}${repHook}. Am I speaking with the person who oversees guest bookings and owner acquisitions, or did I get the wrong desk? [Wait] Got it — quick question: when a guest or prospective property owner calls after 6 PM, does someone answer live in under 30 seconds, or does it roll to voicemail?`;
   } else if (isRealEstate) {
     script = `${targetGreeting}, calling about ${params.companyName} in ${location}${repHook}. Am I connected with the person who oversees owner acquisitions and inbound inquiry intake, or did I get the wrong line? [Wait] Quick question: when a new landlord or high-intent buyer calls while your team is in the field or after hours, who catches that call live?`;
@@ -153,7 +167,11 @@ export function buildColdCallerBattlecard(params: {
   }
 
   const summary = bullets.join(" · ");
-  const notes = `--- COLD CALLER BRIEF (${nicheName.toUpperCase()}) ---\n${bullets.join("\n")}\n\n15-SECOND OPENING SCRIPT:\n"${script}"`;
+  const briefHeader = isProductMarketing
+    ? `--- PRODUCT MARKETING BRIEF (${nicheName.toUpperCase()}) ---`
+    : `--- COLD CALLER BRIEF (${nicheName.toUpperCase()}) ---`;
+  const scriptLabel = isProductMarketing ? "EMAIL / OUTREACH OPENER:" : "15-SECOND OPENING SCRIPT:";
+  const notes = `${briefHeader}\n${bullets.join("\n")}\n\n${scriptLabel}\n"${script}"`;
 
   return { summary, notes };
 }
@@ -526,6 +544,10 @@ export async function researchCompany(
     null;
   const verifiedNanpPhone = normalizeUsPhone(candidateRawPhone);
 
+  const isProductMarketingMarket =
+    marketRow?.key === "product_marketing" ||
+    String(marketCfg.category || "").toLowerCase() === "product_marketing";
+
   const gateResult = evaluateGate(activeRule?.gate, {
     phone: verifiedNanpPhone ? verifiedNanpPhone.display : null,
     website: refreshed.website,
@@ -535,6 +557,9 @@ export async function researchCompany(
     contacts: evalCompany.contacts,
     facts: evalCompany.facts,
     searchText: `${refreshed.name} ${refreshed.website || ""} ${crawledTextSummary}`,
+    allowMarketingAndTechVendors: isProductMarketingMarket,
+    targetKeywords: kwList,
+    subNiche: activeRule?.discovery?.subNiche,
   });
 
   const preferredBonus = evaluatePreferredGateBonus(activeRule?.preferredGate, {

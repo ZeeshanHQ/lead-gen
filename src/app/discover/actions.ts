@@ -201,8 +201,7 @@ export async function getDiscoveryProgressAction(runId: string, sinceIso?: strin
       const res = j.result as any;
       if (j.status === "COMPLETED" && res) {
         const isApproved =
-          (res.status === "APPROVED" || res.status === "NEEDS_REVIEW") &&
-          res.icpScore >= 60;
+          res.status === "APPROVED" || res.status === "NEEDS_REVIEW";
         const timeStr = j.finishedAt.toTimeString().slice(0, 8);
         if (isApproved) {
           dbLogs.push({
@@ -462,12 +461,17 @@ export async function startLeadDiscoveryAction(
       options.subNiche !== undefined
         ? options.subNiche
         : ruleConfig?.discovery?.subNiche || "";
-    const businessTypeToUse: "residential" | "commercial" | "both" =
-      options.businessType !== undefined
-        ? options.businessType
-        : ruleConfig?.businessType || "both";
+    const isProductMarketingMarket =
+      market.key === "product_marketing" || market.category === "product_marketing";
+    const businessTypeToUse: "residential" | "commercial" | "both" = isProductMarketingMarket
+      ? "both"
+      : options.businessType !== undefined
+      ? options.businessType
+      : ruleConfig?.businessType || "both";
     const minScoreToUse: number =
-      options.minScore !== undefined ? options.minScore : ruleConfig?.scoring?.minScore ?? 60;
+      options.minScore !== undefined
+        ? options.minScore
+        : ruleConfig?.scoring?.minScore ?? (isProductMarketingMarket ? 45 : 60);
     const minEmployeesToUse: number | null =
       options.minEmployees !== undefined
         ? options.minEmployees
@@ -476,10 +480,11 @@ export async function startLeadDiscoveryAction(
       options.maxEmployees !== undefined
         ? options.maxEmployees
         : ruleConfig?.size?.maxEmployees ?? null;
-    const minDoorsToUse: number | null =
-      options.minDoors !== undefined
-        ? options.minDoors
-        : ruleConfig?.size?.minDoors ?? null;
+    const minDoorsToUse: number | null = isProductMarketingMarket
+      ? null
+      : options.minDoors !== undefined
+      ? options.minDoors
+      : ruleConfig?.size?.minDoors ?? null;
 
     if (
       canEditRules &&
@@ -791,12 +796,17 @@ export async function runLeadDiscoveryAction(
       options.subNiche !== undefined
         ? options.subNiche
         : ruleConfig?.discovery?.subNiche || "";
-    const businessTypeToUse: "residential" | "commercial" | "both" =
-      options.businessType !== undefined
-        ? options.businessType
-        : ruleConfig?.businessType || "both";
+    const isProductMarketingMarket =
+      market.key === "product_marketing" || market.category === "product_marketing";
+    const businessTypeToUse: "residential" | "commercial" | "both" = isProductMarketingMarket
+      ? "both"
+      : options.businessType !== undefined
+      ? options.businessType
+      : ruleConfig?.businessType || "both";
     const minScoreToUse: number =
-      options.minScore !== undefined ? options.minScore : ruleConfig?.scoring?.minScore ?? 60;
+      options.minScore !== undefined
+        ? options.minScore
+        : ruleConfig?.scoring?.minScore ?? (isProductMarketingMarket ? 45 : 60);
     const minEmployeesToUse: number | null =
       options.minEmployees !== undefined
         ? options.minEmployees
@@ -805,10 +815,11 @@ export async function runLeadDiscoveryAction(
       options.maxEmployees !== undefined
         ? options.maxEmployees
         : ruleConfig?.size?.maxEmployees ?? null;
-    const minDoorsToUse: number | null =
-      options.minDoors !== undefined
-        ? options.minDoors
-        : ruleConfig?.size?.minDoors ?? null;
+    const minDoorsToUse: number | null = isProductMarketingMarket
+      ? null
+      : options.minDoors !== undefined
+      ? options.minDoors
+      : ruleConfig?.size?.minDoors ?? null;
 
     // Update rule config if user has permission
     if (
@@ -1236,9 +1247,15 @@ export async function updateRuleTargetingAction(params: {
         ? params.serviceOfferings
         : cfg.discovery?.serviceIntents || (isHvacKw ? ["replacement", "installation"] : []);
 
+    const isProductMarketingMarket =
+      market.key === "product_marketing" || market.category === "product_marketing";
     const newCfg = {
       ...cfg,
-      businessType: params.businessType !== undefined ? params.businessType : cfg.businessType || "both",
+      businessType: isProductMarketingMarket
+        ? "both"
+        : params.businessType !== undefined
+        ? params.businessType
+        : cfg.businessType || "both",
       services: {
         ...cfg.services,
         requiredAnyOf: isHvacKw

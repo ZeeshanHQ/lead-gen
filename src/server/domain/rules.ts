@@ -395,11 +395,19 @@ export function evaluateRule(company: EvalCompany, rule: RuleConfig): RuleEvalua
     checks.push({ id: "hvac", label: "HVAC services", status: "FAIL", detail: "HVAC services: NO", required: true });
   }
 
-  // --- Business type (strictly enforced when set to residential or commercial)
-  if (rule.businessType === "residential") {
-    checks.push(triCheck("business_type", "Residential", true, f, "residential", "Residential service evidenced"));
-  } else if (rule.businessType === "commercial") {
-    checks.push(triCheck("business_type", "Commercial", true, f, "commercial", "Commercial service evidenced"));
+  const joinedRuleTarget = `${(rule.discovery.keywords || []).join(" ")} ${rule.discovery.subNiche || ""}`.toLowerCase();
+  const isTradeOrRealEstateRule =
+    /\b(hvac|heating|air\s*conditioning|cooling|furnace|real\s*estate|realtor|realty|property\s*management|vacation\s*rental|airbnb|vrbo|roofing|plumbing|solar)\b/i.test(
+      joinedRuleTarget
+    );
+
+  // --- Business type (strictly enforced ONLY for Real Estate / HVAC / home-trade niches, never Product Marketing/custom ICPs)
+  if (isTradeOrRealEstateRule) {
+    if (rule.businessType === "residential") {
+      checks.push(triCheck("business_type", "Residential", true, f, "residential", "Residential service evidenced"));
+    } else if (rule.businessType === "commercial") {
+      checks.push(triCheck("business_type", "Commercial", true, f, "commercial", "Commercial service evidenced"));
+    }
   }
 
   // --- Service signals
@@ -648,14 +656,19 @@ export function calculateLeadScore(
   };
 
   const hasValidSite = Boolean(company.website && !no(f, "website_alive"));
+  const joinedScoreTarget = `${(rule.discovery.keywords || []).join(" ")} ${rule.discovery.subNiche || ""}`.toLowerCase();
+  const isTradeOrReScore =
+    /\b(hvac|heating|air\s*conditioning|cooling|furnace|real\s*estate|realtor|realty|property\s*management|vacation\s*rental|airbnb|vrbo|roofing|plumbing|solar)\b/i.test(
+      joinedScoreTarget
+    );
   const isOffNicheOrDisqualified =
-    yes(f, "off_niche_vendor") ||
+    (isTradeOrReScore && yes(f, "off_niche_vendor")) ||
     no(f, "niche_verified") ||
-    yes(f, "casual_host_only") ||
+    (isTradeOrReScore && yes(f, "casual_host_only")) ||
     no(f, "website_alive") ||
-    yes(f, "one_person_operation") ||
-    (rule.businessType === "commercial" && no(f, "commercial")) ||
-    (rule.businessType === "residential" && no(f, "residential"));
+    (isTradeOrReScore && yes(f, "one_person_operation")) ||
+    (isTradeOrReScore && rule.businessType === "commercial" && no(f, "commercial")) ||
+    (isTradeOrReScore && rule.businessType === "residential" && no(f, "residential"));
 
   const isHvacRule =
     rule.discovery.keywords.length === 0 ||

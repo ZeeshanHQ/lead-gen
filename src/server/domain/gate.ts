@@ -188,6 +188,10 @@ export interface GateInput {
   facts?: Record<string, any> | null;
   /** Combined searchable text (company name, notes, services, battlecard, snippet) for customMustHaves verification */
   searchText?: string | null;
+  /** True for Product Marketing / custom B2B ICPs where agencies, SaaS, content, ecommerce, etc. are valid targets */
+  allowMarketingAndTechVendors?: boolean;
+  targetKeywords?: string[];
+  subNiche?: string;
 }
 
 function normalizeFactRecord(raw: Record<string, any> | null | undefined): Record<string, string> {
@@ -335,24 +339,33 @@ const REAL_ESTATE_POSITIVE_ANCHOR_RE =
 const HVAC_POSITIVE_ANCHOR_RE =
   /\b(hvac|air\s*conditioning|heating|cooling|furnace|heat\s*pump|duct|mechanical|plumbing|comfort|ac\s*repair|ac\s*service|refrigeration)\b/i;
 
+const MARKETING_OR_CUSTOM_TARGET_RE =
+  /\b(web\s*design|web\s*dev|marketing|seo|digital|social\s*media|content|youtube|creator|video|podcast|studio|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai|coaching)\b/i;
+
 export function evaluateGate(gateIn: Partial<LeadGate> | null | undefined, input: GateInput): GateResult {
   const gate = resolveGate(gateIn);
   const missing: GateField[] = [];
   const extraReasons: string[] = [];
   const f = normalizeFactRecord(input.facts);
 
-  // Hard anti-dump checks when facts or searchText/website are present
+  const joinedTarget = `${(input.targetKeywords || []).join(" ")} ${input.subNiche || ""}`.toLowerCase();
+  const skipOffNicheVendorBlock =
+    Boolean(input.allowMarketingAndTechVendors) ||
+    MARKETING_OR_CUSTOM_TARGET_RE.test(joinedTarget);
+
+  // Hard anti-dump checks — NEVER block agencies/software/marketing/content when user targets them or Product Marketing!
   if (
-    f.off_niche_vendor === "YES" ||
-    OFF_NICHE_DOMAIN_RE.test(input.website || "") ||
-    (input.searchText && OFF_NICHE_VENDOR_LEAD_RE.test(input.searchText))
+    !skipOffNicheVendorBlock &&
+    (f.off_niche_vendor === "YES" ||
+      OFF_NICHE_DOMAIN_RE.test(input.website || "") ||
+      (input.searchText && OFF_NICHE_VENDOR_LEAD_RE.test(input.searchText)))
   ) {
     extraReasons.push("off-niche B2B/industrial company (web dev, marketing, logistics, or software)");
   }
   if (f.niche_verified === "NO") {
     extraReasons.push("website does not match target ICP niche");
   }
-  if (f.casual_host_only === "YES") {
+  if (!skipOffNicheVendorBlock && f.casual_host_only === "YES") {
     extraReasons.push("casual single-room / temporary host");
   }
 
@@ -458,13 +471,8 @@ export function passesLeadRowGate(
     return typeof raw === "object" && raw !== null && "value" in raw ? String(raw.value) : String(raw);
   };
 
-  // Hard anti-dump checks
-  if (
-    fv("off_niche_vendor") === "YES" ||
-    fv("niche_verified") === "NO" ||
-    fv("casual_host_only") === "YES" ||
-    fv("website_alive") === "NO"
-  ) {
+  // Hard anti-dump checks (website_alive & niche_verified; off_niche_vendor is checked below with target context)
+  if (fv("niche_verified") === "NO" || fv("website_alive") === "NO") {
     return false;
   }
 
@@ -484,10 +492,17 @@ export function passesLeadRowGate(
   const targetKeywords = ruleConfig?.discovery?.keywords || [];
   const subNicheVal = (ruleConfig as any)?.discovery?.subNiche || "";
   const joinedKwAndSub = `${targetKeywords.join(" ")} ${subNicheVal}`.toLowerCase();
-  const userWantsMarketingOrTech =
-    /\b(web\s*design|web\s*dev|marketing\s*agency|seo|digital\s*marketing|software|saas|it\s*services|advertising\s*agency)\b/i.test(
-      joinedKwAndSub
-    );
+  const userWantsMarketingOrTech = MARKETING_OR_CUSTOM_TARGET_RE.test(joinedKwAndSub);
+
+  // Hard anti-dump checks (only apply off_niche_vendor / casual_host_only for traditional trade niches)
+  if (
+    (!userWantsMarketingOrTech && fv("off_niche_vendor") === "YES") ||
+    fv("niche_verified") === "NO" ||
+    (!userWantsMarketingOrTech && fv("casual_host_only") === "YES") ||
+    fv("website_alive") === "NO"
+  ) {
+    return false;
+  }
 
   if (!userWantsMarketingOrTech) {
     if (OFF_NICHE_VENDOR_LEAD_RE.test(nameSiteSummary) || OFF_NICHE_DOMAIN_RE.test(lead.website || "")) {
@@ -619,14 +634,16 @@ export function passesLeadRowGate(
   }
 
   if (ruleConfig) {
-    // Enforce Commercial vs Residential polarity when facts are known
-    if (ruleConfig.businessType === "commercial") {
-      if (fv("commercial") === "NO" || (fv("residential") === "YES" && fv("commercial") !== "YES")) {
-        return false;
-      }
-    } else if (ruleConfig.businessType === "residential") {
-      if (fv("residential") === "NO" || (fv("commercial") === "YES" && fv("residential") !== "YES")) {
-        return false;
+    // Enforce Commercial vs Residential polarity ONLY for Real Estate / HVAC / trade niches (never Product Marketing/custom ICPs)
+    if (!userWantsMarketingOrTech) {
+      if (ruleConfig.businessType === "commercial") {
+        if (fv("commercial") === "NO" || (fv("residential") === "YES" && fv("commercial") !== "YES")) {
+          return false;
+        }
+      } else if (ruleConfig.businessType === "residential") {
+        if (fv("residential") === "NO" || (fv("commercial") === "YES" && fv("residential") !== "YES")) {
+          return false;
+        }
       }
     }
 

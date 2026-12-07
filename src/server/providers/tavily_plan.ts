@@ -94,7 +94,15 @@ const CORPORATE_MTR_TEMPLATES: Array<(kw: string, city: string, stateName: strin
   (kw, city, st) => `corporate housing management company ${city} ${st} official website`,
 ];
 
-const COMMERCIAL_TEMPLATES: Array<(kw: string, city: string, stateName: string) => string> = [
+const PRODUCT_MARKETING_TEMPLATES: Array<(kw: string, city: string, stateName: string) => string> = [
+  (kw, city, st) => `${kw} in ${city}, ${st} official website`,
+  (kw, city, st) => `${kw} ${city} ${st} "contact" OR "about us"`,
+  (kw, city, st) => `${kw} ${city} ${st} "founder" OR "team" OR "services"`,
+  (kw, city, st) => `${kw} company ${city} ${st} website`,
+  (kw, city, st) => `${kw} ${city} ${st} "email" OR "work with us" OR "contact us"`,
+];
+
+const COMMERCIAL_RE_TEMPLATES: Array<(kw: string, city: string, stateName: string) => string> = [
   (kw, city, st) => `${kw} in ${city}, ${st} "commercial"`,
   (kw, city, st) => `${kw} commercial ${city} ${st} "our team" OR "brokers" OR "advisors" phone`,
   (kw, city, st) => `${kw} ${city} ${st} "commercial" "contact us" official website`,
@@ -130,6 +138,7 @@ export function buildQueryPlan(input: {
   const customSubNicheClean = (input.subNiche || "").trim();
   const isStandardSubNiche = [
     "",
+    "product_marketing",
     "property_management",
     "airbnb_str",
     "airbnb_str_concierge",
@@ -148,8 +157,16 @@ export function buildQueryPlan(input: {
 
   const keywords = input.keywords.map((k) => k.trim()).filter(Boolean);
   if (!isStandardSubNiche && customSubNicheClean.length >= 2) {
-    if (!keywords.some((k) => k.toLowerCase() === customSubNicheClean.toLowerCase())) {
-      keywords.unshift(customSubNicheClean);
+    // Split multi-part custom sub-niches like "Digital Marketing Agency, Social Media Marketing & YouTube Channels"
+    // into clean individual search terms so Tavily returns crisp, exact-match companies instead of noisy results.
+    const subParts = customSubNicheClean
+      .split(/[,;&|/]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 3);
+    for (const part of subParts.reverse()) {
+      if (!keywords.some((k) => k.toLowerCase() === part.toLowerCase())) {
+        keywords.unshift(part);
+      }
     }
   }
 
@@ -208,6 +225,16 @@ export function buildQueryPlan(input: {
     input.subNiche === "commercial_hvac" ||
     /\b(hvac|air\s*conditioning|heating|furnace|heat\s*pump|ac\s*replacement|refrigeration|ductless)\b/i.test(joinedKw);
 
+  const isRealEstateNiche =
+    ["property_management", "residential_real_estate", "residential_re", "commercial_real_estate", "commercial_re"].includes(
+      (input.subNiche || "").toLowerCase()
+    ) ||
+    /\b(real\s*estate|realtor|realty|property\s*management|brokerage)\b/i.test(joinedKw);
+
+  const isProductMarketingOrCustom =
+    (input.subNiche || "").toLowerCase() === "product_marketing" ||
+    (!isActiveHostNiche && !isCorporateMtrNiche && !isStrNiche && !isHvacNiche && !isRealEstateNiche);
+
   const templates = isActiveHostNiche
     ? ACTIVE_AIRBNB_HOST_TEMPLATES
     : isCorporateMtrNiche
@@ -216,8 +243,10 @@ export function buildQueryPlan(input: {
     ? STR_AIRBNB_TEMPLATES
     : isHvacNiche
     ? HVAC_TEMPLATES
+    : isProductMarketingOrCustom
+    ? PRODUCT_MARKETING_TEMPLATES
     : input.businessType === "commercial" || input.subNiche === "commercial_re" || input.subNiche === "commercial_real_estate"
-    ? COMMERCIAL_TEMPLATES
+    ? COMMERCIAL_RE_TEMPLATES
     : input.businessType === "residential" || input.subNiche === "residential_re" || input.subNiche === "residential_real_estate"
     ? RESIDENTIAL_TEMPLATES
     : DEFAULT_TEMPLATES;
@@ -357,7 +386,7 @@ export function isOffNicheSearchResult(input: {
 
   // 2. Block Web Design, Digital Marketing, SEO, Software, Logistics, Freight, Moving & Staffing vendors unless targeted
   const userWantsMarketingOrTech =
-    /\b(web\s*design|web\s*dev|marketing|seo|digital|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai)\b/i.test(
+    /\b(web\s*design|web\s*dev|marketing|seo|digital|social\s*media|content|youtube|creator|video|podcast|studio|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai|coaching)\b/i.test(
       `${kwLower} ${subLower}`
     );
 

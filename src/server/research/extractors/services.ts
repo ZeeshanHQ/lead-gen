@@ -200,7 +200,7 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
 
   // Check if user is explicitly searching for a marketing/tech/agency/B2B/product-marketing ICP
   const userWantsMarketingOrTech =
-    /\b(web\s*design|web\s*dev|marketing|seo|digital|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai)\b/i.test(
+    /\b(web\s*design|web\s*dev|marketing|seo|digital|social\s*media|content|youtube|creator|video|podcast|studio|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai|coaching)\b/i.test(
       joinedKeywords
     );
 
@@ -343,9 +343,34 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
       "law firm",
     ];
 
-    if (targetKeywords.length > 0) {
+    // Combine explicit target keywords with any custom comma/& separated sub-niche phrases
+    const subNicheTokens =
+      subNicheVal &&
+      ![
+        "product_marketing",
+        "property_management",
+        "airbnb_str",
+        "airbnb_str_vrm",
+        "airbnb_active_hosts",
+        "corporate_housing_mtr",
+        "residential_real_estate",
+        "residential_re",
+        "commercial_real_estate",
+        "commercial_re",
+        "hvac_replacement",
+        "hvac_emergency",
+        "commercial_hvac",
+      ].includes(subNicheVal.toLowerCase())
+        ? subNicheVal
+            .split(/[,;&|/]+/)
+            .map((s) => s.trim())
+            .filter((s) => s.length >= 3)
+        : [];
+    const effectiveKeywords = Array.from(new Set([...subNicheTokens, ...targetKeywords]));
+
+    if (effectiveKeywords.length > 0) {
       // First check if any target keyword or unambiguous domain anchor phrase appears in fullLower
-      for (const kw of targetKeywords) {
+      for (const kw of effectiveKeywords) {
         const kwClean = kw.trim().toLowerCase();
         if (kwClean.length >= 4 && fullLower.includes(kwClean)) {
           matchedKeyword = kw;
@@ -391,7 +416,7 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
           "sales", "investment", "retail", "industrial", "leasing", "rental", "rentals",
         ]);
         const meaningfulShortTokens = new Set(["b2b", "b2c", "car", "crm", "erp", "pos", "seo", "ppc", "api", "app", "dtc", "smb", "med", "law"]);
-        for (const kw of targetKeywords) {
+        for (const kw of effectiveKeywords) {
           const tokens = kw
             .toLowerCase()
             .split(/[^a-z0-9]+/)

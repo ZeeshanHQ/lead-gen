@@ -801,7 +801,12 @@ export async function executeQueuedBatch(
   const pagesPerCompany = Math.min(limits.pagesPerCompany || 3, 3);
   const timeoutMs = limits.timeoutMs || 6000;
   const runActor = run.actor || "Discovery Runner";
-  const minScoreTarget = Math.min(ruleConfig?.scoring?.minScore ?? 60, 65);
+  const isProductMarketingRun =
+    (ruleConfig?.discovery?.subNiche || "").toLowerCase() === "product_marketing" ||
+    runActor.toLowerCase().includes("product marketing");
+  const minScoreTarget = isProductMarketingRun
+    ? Math.min(ruleConfig?.scoring?.minScore ?? 45, 50)
+    : Math.min(ruleConfig?.scoring?.minScore ?? 60, 65);
 
   let batchApproved = 0;
   let batchCompleted = 0;
