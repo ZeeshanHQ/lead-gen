@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Market / niche configuration. The engine is niche-agnostic; HVAC, Real Estate,
  * Medical, etc. are MarketDefinitions plus rules, not code rewrites.
  */
@@ -272,6 +272,67 @@ export const STR_AIRBNB_MARKET: MarketDefinition = {
     }),
 };
 
+export const PRODUCT_MARKETING_MARKET: MarketDefinition = {
+  key: "product_marketing",
+  name: "Product Marketing (FBSniper & Astraventa Voice)",
+  description:
+    "Dedicated Product Marketing workspace for email-first outreach on own products (FBSniper & Astraventa Voice). Supports any custom ICP without mixing with Real Estate or HVAC cold-calling queues.",
+  category: "product_marketing",
+  icon: "sparkles",
+  tenantId: "tenant_main",
+  keywords: [
+    "used car dealership",
+    "auto dealer",
+    "ecommerce brand",
+    "b2b saas company",
+    "digital agency",
+  ],
+  serviceKeys: [
+    "product_fit",
+    "email_outreach",
+    "demo_booking",
+  ],
+  pageHints: [
+    "about",
+    "team",
+    "contact",
+    "pricing",
+    "products",
+    "services",
+    "leadership",
+  ],
+  defaultRuleName: "Product Marketing — Email-First Custom ICP",
+  defaultRule: () => {
+    const base = createNicheRuleConfig({
+      keywords: [
+        "used car dealership",
+        "auto dealer",
+        "ecommerce brand",
+        "b2b saas company",
+        "digital agency",
+      ],
+      negativeKeywords: [],
+      subNiche: "product_marketing",
+      businessType: "both",
+      minScore: 45,
+      minEmployees: null,
+      maxEmployees: null,
+      requiredAnyOf: [],
+    });
+    return {
+      ...base,
+      gate: {
+        ...base.gate,
+        requirePhone: false,
+        requireWebsite: true,
+        requireEmail: true,
+        requireDecisionMaker: false,
+        requireLocation: false,
+      },
+    };
+  },
+};
+
 export const NICHE_PRESET_TEMPLATES: Array<{
   key: string;
   name: string;
@@ -434,5 +495,6 @@ export const SEEDED_MARKETS: MarketDefinition[] = [
   REAL_ESTATE_MARKET,
   STR_AIRBNB_MARKET,
   MEDICAL_MARKET,
+  PRODUCT_MARKETING_MARKET,
 ];
 

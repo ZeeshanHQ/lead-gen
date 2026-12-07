@@ -198,9 +198,9 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
   const combinedText = pages.map((p) => p.cleanText || "").join(" ");
   const primaryUrl = pages[0]?.url || "";
 
-  // Check if user is explicitly searching for a marketing/web agency
+  // Check if user is explicitly searching for a marketing/tech/agency/B2B/product-marketing ICP
   const userWantsMarketingOrTech =
-    /\b(web\s*design|web\s*dev|marketing\s*agency|seo|digital\s*marketing|software|saas|it\s*services|advertising\s*agency)\b/i.test(
+    /\b(web\s*design|web\s*dev|marketing|seo|digital|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai)\b/i.test(
       joinedKeywords
     );
 
@@ -390,12 +390,18 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
           "book", "direct", "active", "stay", "stays", "day", "days", "doors", "units",
           "sales", "investment", "retail", "industrial", "leasing", "rental", "rentals",
         ]);
+        const meaningfulShortTokens = new Set(["b2b", "b2c", "car", "crm", "erp", "pos", "seo", "ppc", "api", "app", "dtc", "smb", "med", "law"]);
         for (const kw of targetKeywords) {
           const tokens = kw
             .toLowerCase()
             .split(/[^a-z0-9]+/)
-            .filter((t) => t.length >= 4 && !stopWords.has(t));
-          if (tokens.length > 0 && tokens.some((t) => fullLower.includes(t))) {
+            .filter((t) => (t.length >= 4 && !stopWords.has(t)) || meaningfulShortTokens.has(t));
+          if (
+            tokens.length > 0 &&
+            tokens.some((t) =>
+              t.length <= 3 ? new RegExp(`\\b${t}\\b`, "i").test(fullLower) : fullLower.includes(t)
+            )
+          ) {
             matchedKeyword = kw;
             break;
           }
@@ -403,11 +409,12 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
       }
     }
 
-    if (
-      matchedKeyword ||
-      discovered.has("hvac") ||
-      discovered.has("str_vacation_rental")
-    ) {
+    // Strict niche-match gate: NEVER let an HVAC or Real Estate/STR signal falsely verify
+    // a lead when the user is searching for a totally different niche / Product ICP!
+    const hvacSignalCounts = isHvacTarget && discovered.has("hvac");
+    const strSignalCounts = isRealEstateOrStrTarget && discovered.has("str_vacation_rental");
+
+    if (matchedKeyword || hvacSignalCounts || strSignalCounts) {
       discovered.set("niche_verified", {
         key: "niche_verified",
         value: "YES",

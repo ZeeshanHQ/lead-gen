@@ -298,18 +298,51 @@ export function LeadProspector({
   const activeMarketKey = (
     nicheInfo?.key ||
     nicheInfo?.category ||
-    ((nicheInfo?.name || "").toLowerCase().includes("hvac") ? "hvac" : "realestate")
+    "general"
   ).toLowerCase();
   const isHvacActive =
     activeMarketKey === "hvac" ||
     nicheInfo?.category === "hvac" ||
     (nicheInfo?.name || "").toLowerCase().includes("hvac");
-  const realEstateMarket = allMarkets.find(
-    (m) => m.key === "realestate" || m.category === "realestate"
-  );
-  const hvacMarket = allMarkets.find(
-    (m) => m.key === "hvac" || m.category === "hvac"
-  );
+  const isProductMarketingActive =
+    activeMarketKey === "product_marketing" ||
+    nicheInfo?.category === "product_marketing" ||
+    (nicheInfo?.name || "").toLowerCase().includes("product marketing");
+  const activeTenantId = (nicheInfo as any)?.tenantId || "tenant_main";
+  const switchableMarkets = allMarkets
+    .filter((m) => !m.tenantId || m.tenantId === activeTenantId || m.id === nicheInfo?.id)
+    .sort((a, b) => {
+      const rank = (k: string) =>
+        k === "realestate" ? 0 : k === "product_marketing" ? 1 : k === "hvac" ? 2 : 3;
+      return rank(a.key) - rank(b.key);
+    });
+  const formatMarketPillLabel = (m: MarketView) => {
+    const k = (m.key || m.category || "").toLowerCase();
+    if (k === "realestate") return "🏢 Real Estate";
+    if (k === "product_marketing") return "🚀 Product Marketing";
+    if (k === "hvac") return "❄️ HVAC";
+    if (k === "airbnb_str") return "🏡 Airbnb & STR";
+    if (k === "medical") return "🏥 Medical";
+    return `🎯 ${m.name}`;
+  };
+  const assignableMembers = allMembers
+    .filter((m) => m.status !== "SUSPENDED" && m.role !== "VIEWER")
+    .filter((m) => {
+      if (isProductMarketingActive) {
+        return m.role === "PRODUCT_MARKETING" || m.role === "OWNER" || m.role === "ADMIN";
+      }
+      if (m.role === "PRODUCT_MARKETING") return false;
+      if (
+        m.role === "CALLER" &&
+        m.nicheScope === "SELECTED" &&
+        Array.isArray(m.allowedNicheIds) &&
+        m.allowedNicheIds.length > 0 &&
+        nicheInfo?.id
+      ) {
+        return m.allowedNicheIds.includes(nicheInfo.id) || m.allowedNicheIds.includes(activeMarketKey);
+      }
+      return true;
+    });
 
   useEffect(() => {
     (async () => {
@@ -1304,36 +1337,28 @@ export function LeadProspector({
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 Live Web Discovery &bull; AI Verification Engine
               </span>
-              {(realEstateMarket || hvacMarket) && (
-                <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#07080b] border border-white/[0.12] text-xs shadow-sm">
-                  {realEstateMarket && (
-                    <button
-                      type="button"
-                      disabled={isPending || isRunningDiscovery}
-                      onClick={() => handleSwitchNicheInline(realEstateMarket.id)}
-                      className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                        !isHvacActive
-                          ? "bg-white text-black shadow-sm"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      <span>🏢 Real Estate</span>
-                    </button>
-                  )}
-                  {hvacMarket && (
-                    <button
-                      type="button"
-                      disabled={isPending || isRunningDiscovery}
-                      onClick={() => handleSwitchNicheInline(hvacMarket.id)}
-                      className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                        isHvacActive
-                          ? "bg-white text-black shadow-sm"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      <span>❄️ HVAC</span>
-                    </button>
-                  )}
+              {switchableMarkets.length > 1 && (
+                <div className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-full bg-[#07080b] border border-white/[0.12] text-xs shadow-sm">
+                  {switchableMarkets.map((m) => {
+                    const isSelected = m.id === nicheInfo?.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={isPending || isRunningDiscovery}
+                        onClick={() => handleSwitchNicheInline(m.id)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                          isSelected
+                            ? m.key === "product_marketing"
+                              ? "bg-violet-500 text-white shadow-sm"
+                              : "bg-white text-black shadow-sm"
+                            : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        <span>{formatMarketPillLabel(m)}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -2614,7 +2639,9 @@ export function LeadProspector({
                     ) : (
                       <Users className="w-3.5 h-3.5 text-emerald-400" />
                     )}
-                    <span>Auto-Assign to Callers</span>
+                    <span>
+                      {isProductMarketingActive ? "Auto-Assign to Marketing Team" : "Auto-Assign to Callers"}
+                    </span>
                   </button>
                 )}
 
@@ -2680,9 +2707,9 @@ export function LeadProspector({
                   className="bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-xs font-semibold text-white focus:outline-none focus:border-zinc-500"
                 >
                   <option value="">Unassigned Pool (Auto-Distribute Later)</option>
-                  {allMembers.map((m) => (
+                  {assignableMembers.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.name} ({m.role})
+                      {m.name} ({m.role === "PRODUCT_MARKETING" ? "Product Marketing" : m.role})
                     </option>
                   ))}
                 </select>

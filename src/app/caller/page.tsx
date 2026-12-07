@@ -54,20 +54,33 @@ export default async function CallerQueuePage({
   const isOwnerOrManager =
     activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
 
-  // Enforce nicheScope === "SELECTED" for callers (Hamda, Saad, etc.) so they ONLY see their assigned niche
-  // PRODUCT_MARKETING members bypass niche isolation — they market own products (FBSniper, Astraventa Voice), not industry niches
+  // Enforce nicheScope === "SELECTED" for ALL scoped non-owner members (Callers AND Product Marketing)
+  // so Real Estate callers stay locked to Real Estate and Product Marketing stays locked to Product Marketing.
   let effectiveMarket = market;
   if (
-    activeMember.role !== "PRODUCT_MARKETING" &&
     !isOwnerOrManager &&
     activeMember.nicheScope === "SELECTED" &&
     Array.isArray(activeMember.allowedNicheIds) &&
     activeMember.allowedNicheIds.length > 0 &&
-    !activeMember.allowedNicheIds.includes(market.id)
+    !activeMember.allowedNicheIds.includes(market.id) &&
+    !activeMember.allowedNicheIds.includes(market.key)
   ) {
-    const matched = allMarkets.find((m) => activeMember.allowedNicheIds.includes(m.id));
+    const matched = allMarkets.find(
+      (m) => activeMember.allowedNicheIds.includes(m.id) || activeMember.allowedNicheIds.includes(m.key)
+    );
     if (matched) {
       effectiveMarket = matched;
+    }
+  } else if (
+    activeMember.role === "PRODUCT_MARKETING" &&
+    activeMember.nicheScope === "ALL" &&
+    market.key !== "product_marketing"
+  ) {
+    const pmMarket = allMarkets.find(
+      (m) => m.key === "product_marketing" || m.category === "product_marketing"
+    );
+    if (pmMarket) {
+      effectiveMarket = pmMarket;
     }
   }
 
@@ -76,6 +89,7 @@ export default async function CallerQueuePage({
     const n = (m.name || "").toLowerCase();
     if (k === "hvac" || n.includes("hvac")) return "HVAC Niche";
     if (k === "realestate" || n.includes("real estate")) return "Real Estate Niche";
+    if (k === "product_marketing" || n.includes("product marketing")) return "Product Marketing";
     if (k === "airbnb_str" || n.includes("airbnb")) return "Airbnb & STR Niche";
     return m.name || "Target Niche";
   };
@@ -100,6 +114,7 @@ export default async function CallerQueuePage({
         m.tenantId === effectiveMarket.tenantId &&
         (m.key === "realestate" ||
           m.key === "hvac" ||
+          m.key === "product_marketing" ||
           m.approvedCount > 0 ||
           m.leadCount > 0 ||
           m.id === effectiveMarket.id)

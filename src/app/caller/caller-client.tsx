@@ -1518,10 +1518,32 @@ export function CallerClient({
     });
   }, [visibleQueue]);
 
-  const teamCallers = React.useMemo(
-    () => allMembers.filter((m) => m.status !== "SUSPENDED" && m.role !== "VIEWER"),
-    [allMembers]
-  );
+  const isProductMarketingMarket =
+    (nicheCategory || "").toLowerCase() === "product_marketing" ||
+    (nicheName || "").toLowerCase().includes("product marketing");
+
+  const teamCallers = React.useMemo(() => {
+    const active = allMembers.filter((m) => m.status !== "SUSPENDED" && m.role !== "VIEWER");
+    return active.filter((m) => {
+      if (isProductMarketingMarket) {
+        return m.role === "PRODUCT_MARKETING" || m.role === "OWNER" || m.role === "ADMIN";
+      }
+      if (m.role === "PRODUCT_MARKETING") return false;
+      if (
+        m.role === "CALLER" &&
+        m.nicheScope === "SELECTED" &&
+        Array.isArray(m.allowedNicheIds) &&
+        m.allowedNicheIds.length > 0 &&
+        marketId
+      ) {
+        return (
+          m.allowedNicheIds.includes(marketId) ||
+          (nicheCategory ? m.allowedNicheIds.includes(nicheCategory) : false)
+        );
+      }
+      return true;
+    });
+  }, [allMembers, isProductMarketingMarket, marketId, nicheCategory]);
 
   // Live CRM Telemetry (scoped by active caller filter so Owner or Caller sees exact live numbers)
   const scopedTelemetry = React.useMemo(
@@ -3054,14 +3076,12 @@ export function CallerClient({
                                   className="rounded border border-zinc-800 bg-[#09090b] px-2 py-0.5 text-[11px] text-zinc-200 focus:border-zinc-500 focus:outline-none cursor-pointer"
                                 >
                                   <option value="">Unassigned</option>
-                                  {allMembers
-                                    .filter((m) => m.status !== "SUSPENDED" && m.role !== "VIEWER")
-                                    .map((m) => (
-                                      <option key={m.id} value={m.id}>
-                                        {m.name} ({ROLE_PRESETS[m.role]?.shortLabel || m.role})
-                                        {m.status === "INVITED" ? " (Invited)" : ""}
-                                      </option>
-                                    ))}
+                                  {teamCallers.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                      {m.name} ({ROLE_PRESETS[m.role]?.shortLabel || m.role})
+                                      {m.status === "INVITED" ? " (Invited)" : ""}
+                                    </option>
+                                  ))}
                                 </select>
                               ) : (
                                 <span className="text-[11px] font-medium text-zinc-300">
@@ -3733,14 +3753,12 @@ export function CallerClient({
                       className="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-white focus:border-zinc-600 focus:outline-none"
                     >
                       <option value="">Unassigned</option>
-                      {allMembers
-                        .filter((m) => m.status !== "SUSPENDED" && m.role !== "VIEWER")
-                        .map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({ROLE_PRESETS[m.role]?.shortLabel || m.role})
-                            {m.status === "INVITED" ? " (Invited)" : ""}
-                          </option>
-                        ))}
+                      {teamCallers.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({ROLE_PRESETS[m.role]?.shortLabel || m.role})
+                          {m.status === "INVITED" ? " (Invited)" : ""}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 )}

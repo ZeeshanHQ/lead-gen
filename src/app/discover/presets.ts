@@ -12,7 +12,7 @@ export interface IntentPreset {
   id: string;
   label: string;
   badge: string;
-  category: "realestate" | "airbnb_str" | "hvac" | "medical" | "dental" | "solar" | "roofing" | "plumbing" | "legal" | "general";
+  category: "realestate" | "airbnb_str" | "hvac" | "medical" | "dental" | "solar" | "roofing" | "plumbing" | "legal" | "product_marketing" | "general";
   filterGroup: "str_concierge" | "corporate_mtr" | "commercial" | "residential" | "property_mgmt" | "specialty";
   description: string;
   keywords: string[];
@@ -474,6 +474,111 @@ export const ALL_INTENT_PRESETS: IntentPreset[] = [
     negativeKeywords: ["roofing supplies", "shingle manufacturer", ...COMMON_ANTI_DUMP_NEGATIVES],
     customMustHaves: [],
   },
+  // =========================================================================
+  // PRODUCT MARKETING (FBSNIPER & ASTRAVENTA VOICE — EMAIL-FIRST OUTREACH)
+  // =========================================================================
+  {
+    id: "pm_fbsniper_auto_resellers",
+    label: "🚗 FBSniper — Independent Used Car Dealers & Marketplace Flippers",
+    badge: "FBSniper • Email-First",
+    category: "product_marketing",
+    filterGroup: "specialty",
+    description:
+      "Independent used car dealerships, pre-owned auto lots, and vehicle resellers sourcing inventory from Facebook Marketplace who benefit from instant FBSniper deal alerts.",
+    subNiche: "product_marketing",
+    businessType: "both",
+    minEmployees: null,
+    maxEmployees: null,
+    minDoors: null,
+    minScore: 45,
+    gate: {
+      requirePhone: false,
+      requireWebsite: true,
+      requireEmail: true,
+      requireLocation: false,
+      requireDecisionMaker: false,
+      requireDirectPhone: false,
+      requireBleedingAds: false,
+      requireHighValueProperty: false,
+    },
+    keywords: [
+      "used car dealership",
+      "independent auto dealer",
+      "pre owned cars lot",
+      "used auto sales",
+      "buy here pay here auto dealer",
+    ],
+    negativeKeywords: ["car rental", "auto parts store", "car wash"],
+    customMustHaves: [],
+  },
+  {
+    id: "pm_astraventa_voice_agencies",
+    label: "🎙️ Astraventa Voice — Marketing Agencies, SaaS & B2B Service Teams",
+    badge: "Astraventa Voice • Email-First",
+    category: "product_marketing",
+    filterGroup: "specialty",
+    description:
+      "High-velocity B2B agencies, appointment-setting teams, and service businesses needing AI voice automation for inbound qualification and outbound follow-up.",
+    subNiche: "product_marketing",
+    businessType: "both",
+    minEmployees: null,
+    maxEmployees: null,
+    minDoors: null,
+    minScore: 45,
+    gate: {
+      requirePhone: false,
+      requireWebsite: true,
+      requireEmail: true,
+      requireLocation: false,
+      requireDecisionMaker: false,
+      requireDirectPhone: false,
+      requireBleedingAds: false,
+      requireHighValueProperty: false,
+    },
+    keywords: [
+      "b2b marketing agency",
+      "lead generation agency",
+      "b2b saas company",
+      "digital consulting firm",
+      "ai automation agency",
+    ],
+    negativeKeywords: ["job board", "recruiting blog"],
+    customMustHaves: [],
+  },
+  {
+    id: "pm_ecommerce_resellers",
+    label: "🛍️ FBSniper / Product — E-Commerce Brands, Furniture & Electronics Resellers",
+    badge: "Product ICP • Email-First",
+    category: "product_marketing",
+    filterGroup: "specialty",
+    description:
+      "Resale shops, liquidation stores, consignment dealers, and local e-commerce operators sourcing high-margin inventory daily.",
+    subNiche: "product_marketing",
+    businessType: "both",
+    minEmployees: null,
+    maxEmployees: null,
+    minDoors: null,
+    minScore: 45,
+    gate: {
+      requirePhone: false,
+      requireWebsite: true,
+      requireEmail: true,
+      requireLocation: false,
+      requireDecisionMaker: false,
+      requireDirectPhone: false,
+      requireBleedingAds: false,
+      requireHighValueProperty: false,
+    },
+    keywords: [
+      "used furniture store",
+      "electronics resale shop",
+      "consignment store",
+      "liquidation outlet store",
+      "vintage resale boutique",
+    ],
+    negativeKeywords: [],
+    customMustHaves: [],
+  },
 ];
 
 /**
@@ -495,6 +600,17 @@ export function getFilteredPresetsForMarket(market?: {
   const id = (market.id || "").toLowerCase();
   const name = (market.name || "").toLowerCase();
   const keywords = (market.keywords || []).map((k) => k.toLowerCase());
+
+  const isProductMarketing =
+    category === "product_marketing" ||
+    id.includes("product_marketing") ||
+    name.includes("product marketing") ||
+    name.includes("fbsniper") ||
+    name.includes("astraventa voice");
+
+  if (isProductMarketing) {
+    return ALL_INTENT_PRESETS.filter((p) => p.category === "product_marketing");
+  }
 
   const isRealEstateOrStr =
     category === "realestate" ||
@@ -571,7 +687,6 @@ export function getFilteredPresetsForMarket(market?: {
     p.keywords.some((k) => keywords.some((mk) => mk.includes(k) || k.includes(mk)))
   );
 
-  return matched.length > 0
-    ? matched
-    : ALL_INTENT_PRESETS.filter((p) => p.category === "realestate");
+  // Never fall back to Real Estate presets on custom or product markets — keeps niches 100% isolated!
+  return matched;
 }

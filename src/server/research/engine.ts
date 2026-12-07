@@ -510,10 +510,13 @@ export async function researchCompany(
   const primaryDm = currentContacts.find((c) => c.verified && isDecisionMaker(c.roleClass as any)) || currentContacts[0];
   const crawledTextSummary = pages.map((p) => `${p.title || ""} ${p.cleanText || ""}`).join(" ").slice(0, 12000);
   const marketCfg = (marketRow?.config as Record<string, unknown>) || {};
-  const kwList = [
-    ...(Array.isArray(activeRule?.discovery?.keywords) ? activeRule.discovery.keywords : []),
-    ...(Array.isArray(marketCfg.keywords) ? (marketCfg.keywords as string[]) : []),
-  ];
+  const ruleKws = Array.isArray(activeRule?.discovery?.keywords)
+    ? activeRule.discovery.keywords.filter((k) => typeof k === "string" && k.trim().length > 0)
+    : [];
+  const marketKws = Array.isArray(marketCfg.keywords) ? (marketCfg.keywords as string[]) : [];
+  // Always let activeRule keywords drive niche verification & battlecards so custom/product ICPs
+  // are never polluted by stale market default keywords.
+  const kwList = ruleKws.length > 0 ? ruleKws : marketKws;
 
   const candidateRawPhone =
     updates.phoneDisplay ||
@@ -568,8 +571,12 @@ export async function researchCompany(
     evalCompany.facts.off_niche_vendor?.value === "YES" ||
     evalCompany.facts.niche_verified?.value === "NO" ||
     evalCompany.facts.casual_host_only?.value === "YES";
+  const phoneRequiredByGate = activeRule?.gate?.requirePhone !== false;
   const finalStatus =
-    !gateResult.passed || evaluation.verdict === "FAIL" || isHardOffNiche || !verifiedNanpPhone
+    !gateResult.passed ||
+    evaluation.verdict === "FAIL" ||
+    isHardOffNiche ||
+    (phoneRequiredByGate && !verifiedNanpPhone)
       ? "DISQUALIFIED"
       : "NEEDS_REVIEW";
   updates.status = finalStatus;

@@ -357,7 +357,7 @@ export function isOffNicheSearchResult(input: {
 
   // 2. Block Web Design, Digital Marketing, SEO, Software, Logistics, Freight, Moving & Staffing vendors unless targeted
   const userWantsMarketingOrTech =
-    /\b(web\s*design|web\s*dev|marketing\s*agency|seo|digital\s*marketing|software|saas|it\s*services|advertising\s*agency|logistics|freight|trucking|moving)\b/i.test(
+    /\b(web\s*design|web\s*dev|marketing|seo|digital|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai)\b/i.test(
       `${kwLower} ${subLower}`
     );
 
@@ -475,6 +475,33 @@ export function isOffNicheSearchResult(input: {
       );
     if (!hasHvacContractorSignal) {
       return true;
+    }
+  }
+
+  // 8. Cross-niche guard for Product Marketing / Custom ICPs:
+  // When user is NOT targeting Real Estate/STR and NOT targeting HVAC, block pure Real Estate
+  // brokerages and pure HVAC contractors from leaking into custom/product ICP results.
+  const isCustomOrProductTarget =
+    !isRealEstateOrStrTarget && !isHvacTarget && kwLower.trim().length > 0;
+
+  if (isCustomOrProductTarget && fullText.length > 50) {
+    const kwTokens = kwLower
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 4 && !["company", "services", "local", "business", "agency", "group"].includes(t));
+    const matchesTargetInTitle = kwTokens.some((t) => titleAndDomain.includes(t));
+
+    if (!matchesTargetInTitle) {
+      const looksPureRealEstate =
+        /\b(homes?\s*for\s*sale|mls\s*search|featured\s*listings|real\s*estate\s*(?:brokerage|agent|agency)|realtor|vacation\s*rentals?|airbnb\s*management)\b/i.test(
+          titleAndDomain
+        );
+      const looksPureHvac =
+        /\b(hvac\s*(?:contractor|company|repair|service)|air\s*conditioning\s*(?:repair|installation)|heating\s+and\s+cooling|furnace\s*repair)\b/i.test(
+          titleAndDomain
+        );
+      if (looksPureRealEstate || looksPureHvac) {
+        return true;
+      }
     }
   }
 

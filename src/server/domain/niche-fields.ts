@@ -317,6 +317,56 @@ export const NICHE_SMART_FIELDS: Record<string, NicheSmartField[]> = {
       ],
     },
   ],
+  product_marketing: [
+    {
+      key: "targetProduct",
+      label: "Target Product",
+      shortLabel: "Product",
+      options: [
+        "FBSniper",
+        "Astraventa Voice",
+        "Both Products",
+        "Verify Fit",
+      ],
+    },
+    {
+      key: "icpSegment",
+      label: "ICP Segment",
+      shortLabel: "Segment",
+      options: [
+        "Auto / Marketplace Resellers",
+        "E-Commerce / DTC Brand",
+        "Agency / B2B Services",
+        "SaaS / Tech Company",
+        "SMB Local Business",
+        "Other Custom ICP",
+      ],
+    },
+    {
+      key: "outreachChannel",
+      label: "Outreach Channel",
+      shortLabel: "Channel",
+      options: [
+        "Cold Email Ready",
+        "Email Sequence Sent",
+        "Replied / Interested",
+        "Demo Requested",
+        "LinkedIn + Email",
+      ],
+    },
+    {
+      key: "software",
+      label: "Current Stack / CRM",
+      shortLabel: "Tech Stack",
+      options: [
+        "HubSpot",
+        "GoHighLevel",
+        "Salesforce",
+        "Shopify / WooCommerce",
+        "Custom / Unknown",
+      ],
+    },
+  ],
   general: [
     {
       key: "serviceFocus",
@@ -398,6 +448,13 @@ export function getSmartFieldsForNiche(
     name.includes("property")
   ) {
     base = NICHE_SMART_FIELDS.real_estate!;
+  } else if (
+    cat === "product_marketing" ||
+    name.includes("product marketing") ||
+    name.includes("fbsniper") ||
+    name.includes("astraventa voice")
+  ) {
+    base = NICHE_SMART_FIELDS.product_marketing!;
   } else if (cat === "roofing" || name.includes("roof")) {
     base = NICHE_SMART_FIELDS.roofing!;
   } else if (cat === "solar" || name.includes("solar")) {

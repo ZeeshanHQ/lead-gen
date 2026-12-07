@@ -241,17 +241,46 @@ export async function autoDistributeLeadsAction(input: { marketId: string }) {
     const db = await getDb();
     const actor = await resolveCallerActor(db);
     const { listTeamMembers } = await import("@/server/repo/team");
+    const { listMarkets } = await import("@/server/repo/markets");
     const { autoDistributeLeads } = await import("@/server/repo/caller");
-    const allMembers = await listTeamMembers(db);
-    const callerOnly = allMembers.filter((m) => m.status !== "SUSPENDED" && m.role === "CALLER");
-    const targetPool =
-      callerOnly.length > 0
-        ? callerOnly
-        : allMembers.filter((m) => m.status !== "SUSPENDED" && m.role !== "VIEWER");
+    const [allMembers, allMarkets] = await Promise.all([
+      listTeamMembers(db),
+      listMarkets(db),
+    ]);
+    const targetMarket = allMarkets.find((m) => m.id === input.marketId);
+    const isProductMarketingMarket = Boolean(
+      targetMarket &&
+        (targetMarket.key === "product_marketing" ||
+          targetMarket.category === "product_marketing" ||
+          targetMarket.name.toLowerCase().includes("product marketing"))
+    );
+
+    const isEligibleForMarket = (m: (typeof allMembers)[number]) => {
+      if (m.status === "SUSPENDED" || m.role === "VIEWER") return false;
+      if (m.nicheScope === "SELECTED" && Array.isArray(m.allowedNicheIds) && m.allowedNicheIds.length > 0) {
+        const matchesId = m.allowedNicheIds.includes(input.marketId);
+        const matchesKey = targetMarket ? m.allowedNicheIds.includes(targetMarket.key) : false;
+        if (!matchesId && !matchesKey) return false;
+      }
+      return true;
+    };
+
+    // Strict role & niche isolation:
+    // - Product Marketing market distributes ONLY to PRODUCT_MARKETING reps (never to cold callers)
+    // - Cold Calling niches (Real Estate, HVAC, etc.) distribute ONLY to CALLER reps scoped to that niche
+    const targetPool = isProductMarketingMarket
+      ? allMembers.filter((m) => m.role === "PRODUCT_MARKETING" && isEligibleForMarket(m))
+      : allMembers.filter((m) => m.role === "CALLER" && isEligibleForMarket(m));
+
     const activeMembers = targetPool.map((m) => ({ id: m.id, name: m.name }));
 
     if (activeMembers.length === 0) {
-      return { ok: false, error: "No active team members available to assign leads to." };
+      return {
+        ok: false,
+        error: isProductMarketingMarket
+          ? "No active Product Marketing members are assigned to this workspace. Check Team & Settings."
+          : "No active Callers are scoped to this niche. Assign callers to this niche in Team & Settings first.",
+      };
     }
 
     const res = await autoDistributeLeads(db, input.marketId, activeMembers, actor);
