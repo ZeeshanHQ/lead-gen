@@ -77,6 +77,7 @@ import {
 } from "@/server/domain/dialer";
 import { LeadImportModal } from "@/components/lead-import-modal";
 import { ActiveQualityGateCard } from "@/components/active-quality-gate-card";
+import { ProductMarketingCrm } from "@/components/product-marketing-crm";
 import type { TeamPermissions } from "@/server/domain/team";
 import {
   PhoneCall,
@@ -530,6 +531,43 @@ export function CallerClient({
         );
         showToast(
           `Assigned ${res.assignedCount || 0} unassigned leads to ${targetCaller.name}.`
+        );
+      } else {
+        showToast(res.error || "Failed to assign leads");
+      }
+    });
+  };
+
+  const handleBulkAssignWithCount = (memberId: string, count: number) => {
+    if (!marketId || !memberId) return;
+    const targetCaller = allMembers.find((m) => m.id === memberId);
+    if (!targetCaller) return;
+
+    startDistribute(async () => {
+      const res = await assignBulkLeadsToCallerAction({
+        marketId,
+        memberId: targetCaller.id,
+        memberName: targetCaller.name,
+        count,
+        onlyUnassigned: true,
+      });
+      if (res.ok) {
+        let remaining = res.assignedCount || count;
+        setQueue((prev) =>
+          prev.map((l) => {
+            if (!l.assignedMemberId && remaining > 0) {
+              remaining--;
+              return {
+                ...l,
+                assignedMemberId: targetCaller.id,
+                assignedMemberName: targetCaller.name,
+              };
+            }
+            return l;
+          })
+        );
+        showToast(
+          `Assigned ${res.assignedCount || 0} leads to ${targetCaller.name}.`
         );
       } else {
         showToast(res.error || "Failed to assign leads");
@@ -1115,10 +1153,7 @@ export function CallerClient({
     setSelectedLead(lead);
   };
 
-  const handleLogCallSubmit = (data: CallLogSubmitData) => {
-    if (!selectedLead) return;
-
-    const targetLead = selectedLead;
+  const handleLogOutcomeForLead = (targetLead: CallerLeadView, data: CallLogSubmitData) => {
     const chosenOutcome = data.outcome;
     const isTerminal =
       chosenOutcome === "MEETING_BOOKED" ||
@@ -1142,7 +1177,7 @@ export function CallerClient({
       minute: "2-digit",
     });
     const optimisticNoteLine = `[${timeStr} • ${actor.trim() || activeActorName} (${outcomeLabel})]: ${
-      rawNoteText || `Call outcome recorded: ${outcomeLabel}`
+      rawNoteText || `Outcome recorded: ${outcomeLabel}`
     }`;
     const cleanExisting = stripFollowUpTagFromNotes(targetLead.notes);
     const optimisticNotes = `${
@@ -1159,10 +1194,8 @@ export function CallerClient({
 
     const nowIso = new Date().toISOString();
 
-    // Mark as recently dialed in current session so it doesn't vanish from view
     setRecentlyDialedIds((prev) => new Set([...prev, targetLead.companyId]));
 
-    // Instant optimistic update + close modal immediately
     setQueue((prev) =>
       prev.map((item) =>
         item.companyId === targetLead.companyId
@@ -1186,8 +1219,8 @@ export function CallerClient({
       setMeetingModalLead(targetLead);
     }
     showToast(
-      `Call logged for ${targetLead.name} (${outcomeLabel}). ${
-        chosenFollowUp ? "Next callback scheduled." : "Lead updated."
+      `Updated ${targetLead.name}. ${
+        chosenFollowUp ? "Next follow-up scheduled." : "Outreach saved."
       }`
     );
 
@@ -1222,6 +1255,11 @@ export function CallerClient({
         );
       }
     });
+  };
+
+  const handleLogCallSubmit = (data: CallLogSubmitData) => {
+    if (!selectedLead) return;
+    handleLogOutcomeForLead(selectedLead, data);
   };
 
   const handleFocusCockpitSubmit = (payload: FocusCockpitSubmitPayload) => {
@@ -1569,8 +1607,64 @@ export function CallerClient({
   ).length;
   const unassignedCount = fullQueueTelemetry.unassignedCount;
 
+  const isEmailOutreachMode = isProductMarketing || isProductMarketingMarket;
+
   return (
-    <div className={effectiveViewMode === "FOCUS" ? "space-y-2" : "space-y-4"}>
+    <div className={!isEmailOutreachMode && effectiveViewMode === "FOCUS" ? "space-y-2" : "space-y-4"}>
+      {isEmailOutreachMode ? (
+        <>
+          {crmToast && (
+            <div className="flex items-center justify-between rounded-lg border border-violet-500/30 bg-zinc-900 px-4 py-3 text-xs font-medium text-zinc-200">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-violet-400" />
+                <span>{crmToast}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCrmToast(null)}
+                className="text-zinc-400 hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          <ProductMarketingCrm
+            queue={queue}
+            nicheName={nicheName}
+            marketId={marketId}
+            verticalMarkets={verticalMarkets}
+            onSwitchMarket={async (mId) => {
+              await switchMarketAction(mId);
+              router.refresh();
+            }}
+            activeMember={activeMember}
+            activeActorName={activeActorName}
+            teamMembers={teamCallers}
+            isOwner={isOwner}
+            canManageSettings={canManageSettings}
+            canEditContacts={canEditContacts}
+            canDiscover={canDiscover}
+            canImport={canImport}
+            canExport={canExport}
+            smartFields={smartFields}
+            onSmartFieldChange={handleSmartFieldChange}
+            onAssignLead={handleAssignLead}
+            assignPendingId={assignPendingId}
+            onAutoDistribute={handleAutoDistribute}
+            distributePending={distributePending}
+            onBulkAssign={handleBulkAssignWithCount}
+            onOpenAddLead={() => setIsAddingLead(true)}
+            onOpenAddColumn={() => setIsAddingColumn(true)}
+            onOpenImport={() => setImportModalOpen(true)}
+            onOpenEditLead={openEditModal}
+            onOpenFollowUp={openFollowUpModal}
+            onOpenBookDemo={(lead) => setMeetingModalLead(lead)}
+            onResetLead={handleResetLead}
+            onLogOutcome={handleLogOutcomeForLead}
+          />
+        </>
+      ) : (
+        <>
       {/* Top Header */}
       {effectiveViewMode === "FOCUS" ? (
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
@@ -3465,6 +3559,8 @@ export function CallerClient({
           )}
         </div>
       )}
+      </>
+      )}
 
       {/* Quick Follow-Up Scheduler Modal */}
       {followUpTarget && (
@@ -3658,19 +3754,21 @@ export function CallerClient({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                    Direct Phone Number
-                  </label>
-                  <input
-                    type="text"
-                    value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
-                    placeholder="(555) 234-5678"
-                    className="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-white focus:border-zinc-600 focus:outline-none"
-                  />
-                </div>
+              <div className={isEmailOutreachMode ? "grid grid-cols-1 gap-3" : "grid grid-cols-1 sm:grid-cols-2 gap-3"}>
+                {!isEmailOutreachMode && (
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                      Direct Phone Number
+                    </label>
+                    <input
+                      type="text"
+                      value={editPhone}
+                      onChange={(e) => setEditPhone(e.target.value)}
+                      placeholder="(555) 234-5678"
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-white focus:border-zinc-600 focus:outline-none"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-zinc-300 mb-1">
                     Email Address
@@ -3766,7 +3864,7 @@ export function CallerClient({
 
               <div>
                 <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                  CRM Notes &amp; Call History
+                  {isEmailOutreachMode ? "Outreach Notes & Email History" : "CRM Notes & Call History"}
                 </label>
                 <textarea
                   rows={4}

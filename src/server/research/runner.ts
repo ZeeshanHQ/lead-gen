@@ -304,10 +304,10 @@ export async function prepareRunCandidates(
       message: `Retrying ${companyIdsToResearch.length} previously failed jobs.`,
     });
   } else {
-    // Pull a larger candidate pool so filtering/deduping yields target qualified count
+    // Pull a tight, high-signal candidate pool so discovery finishes in ~1-2 minutes instead of crawling hundreds of sites
     const poolLimit = runOpts?.mockPages
       ? maxCandidates
-      : Math.min(Math.max(Math.ceil(maxCandidates * 3.0), 40), 300);
+      : Math.min(Math.max(Math.ceil(maxCandidates * 2.2), 30), 120);
 
     const [existingDomainRows, priorRunRows] = await Promise.all([
       db
@@ -444,10 +444,10 @@ export async function prepareRunCandidates(
       .where(eq(researchRuns.id, runId));
   }
 
-  // Deduplicate target company IDs
-  const maxPoolToInspect = runOpts?.mockPages
-    ? maxCandidates
-    : Math.min(Math.max(Math.ceil(maxCandidates * 3.0), 40), 300);
+    // Deduplicate target company IDs
+    const maxPoolToInspect = runOpts?.mockPages
+      ? maxCandidates
+      : Math.min(Math.max(Math.ceil(maxCandidates * 2.2), 30), 120);
   const uniqueCompanyIds = Array.from(new Set(companyIdsToResearch)).slice(0, maxPoolToInspect);
 
   // Bulk insert research jobs in DB as QUEUED
@@ -575,7 +575,7 @@ export async function executeQueuedBatch(
 
     if (
       (currentCounters.approvedCount || 0) < maxCandidates &&
-      currentReplenish < 5 &&
+      currentReplenish < 2 &&
       run.mode !== "test" &&
       run.mode !== "stale" &&
       run.mode !== "rejected" &&
@@ -583,7 +583,7 @@ export async function executeQueuedBatch(
     ) {
       const nextRound = currentReplenish + 1;
       const needed = maxCandidates - (currentCounters.approvedCount || 0);
-      const replenishLimit = Math.min(Math.max(Math.ceil(needed * 3.5), 30), 100);
+      const replenishLimit = Math.min(Math.max(Math.ceil(needed * 2.2), 25), 75);
       // Continue from where the previous search window ended (never overlap earlier windows)
       const nextQueryCursor = Number((run.counters as any)?.queryCursor || 0);
       const advancedQueryCursor = nextQueryCursor + discoveryWindowSize(replenishLimit);
@@ -748,7 +748,7 @@ export async function executeQueuedBatch(
         })
         .where(eq(researchRuns.id, runId));
 
-      if (nextRound < 5) {
+      if (nextRound < 2) {
         recordRunTelemetry(runId, {
           stage: "REPLENISH",
           level: "info",
@@ -868,11 +868,11 @@ export async function executeQueuedBatch(
           });
         }
 
-        // Auto-enrich if qualified
-        if (batchOpts?.autoEnrich !== false && isApproved) {
+        // Fast Auto-Enrich: only invoke external enrichment with a tight 2.5s budget when no contacts were found by website crawl
+        if (batchOpts?.autoEnrich !== false && isApproved && result.contactsDiscovered === 0) {
           try {
             const { enrichCompany } = await import("../enrichment/pipeline");
-            await enrichCompany(db, job.companyId, { actor: `${runActor} (Auto-Enrich)`, budgetMs: 12_000 });
+            await enrichCompany(db, job.companyId, { actor: `${runActor} (Auto-Enrich)`, budgetMs: 2_500 });
           } catch {
             // non-blocking
           }

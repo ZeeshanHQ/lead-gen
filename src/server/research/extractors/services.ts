@@ -369,66 +369,105 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
     const effectiveKeywords = Array.from(new Set([...subNicheTokens, ...targetKeywords]));
 
     if (effectiveKeywords.length > 0) {
-      // First check if any target keyword or unambiguous domain anchor phrase appears in fullLower
-      for (const kw of effectiveKeywords) {
-        const kwClean = kw.trim().toLowerCase();
-        if (kwClean.length >= 4 && fullLower.includes(kwClean)) {
-          matchedKeyword = kw;
-          break;
-        }
-      }
+      const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const hasWholePhrase = (haystack: string, phrase: string) => {
+        const parts = phrase.trim().split(/\s+/).filter(Boolean).map(escapeRe);
+        if (parts.length === 0) return false;
+        return new RegExp(`\\b${parts.join("[\\s\\-]+")}\\b`, "i").test(haystack);
+      };
 
-      if (!matchedKeyword) {
-        for (const phrase of DOMAIN_ANCHOR_PHRASES) {
-          if (joinedKeywords.includes(phrase) && fullLower.includes(phrase)) {
-            matchedKeyword = phrase;
-            break;
-          }
-        }
-      }
+      // Company Identity Zone: title + meta description + URL/domain + opening hero copy (first 550 chars).
+      // Verifying against the identity zone guarantees a bank or chamber of commerce never passes just
+      // because its footer says "Follow us on social media"!
+      const heroIntro = (pages[0]?.cleanText || "").slice(0, 550);
+      const identityLower = `${combinedTitleAndMeta} ${heroIntro}`.toLowerCase();
 
-      // Check Real Estate / STR specific anchor match when targetKeywords are Real Estate / STR
-      const isRealEstateOrStrTarget =
-        /\b(real\s*estate|realtor|realty|broker|property\s*management|vacation\s*rental|short[- ]term\s*rental|airbnb|vrbo|co-?host|corporate\s*housing|furnished|multifamily|leasing|cabin|villa|beach\s*house)\b/i.test(
+      // Block institutional / banking / insurance / chamber sites unless user's ICP actually targets them
+      const wantsFinanceOrCivic =
+        /\b(bank|banking|credit\s*union|insurance|chamber\s*of\s*commerce|government|non-?profit)\b/i.test(
           joinedKeywords
         );
-
-      if (!matchedKeyword && isRealEstateOrStrTarget) {
-        const reMatch = fullLower.match(
-          /\b(real\s+estate|realtors?|realty|brokerage|property\s+manag(?:ement|er|ers)|vacation\s+rentals?|short[- ]term\s+rentals?|airbnb|vrbo|co-?host(?:ing)?|corporate\s+housing|furnished\s+(?:apartments?|housing|rentals?)|serviced\s+apartments?|multifamily\s+(?:housing|properties|management)|tenant\s+representation|commercial\s+leasing|vacation\s+homes?|cabin\s+rentals?|villa\s+rentals?|beach\s+house\s+rentals?|guesty|hostaway|hospitable|ownerrez|appfolio|buildium)\b/i
+      const isCivicOrBankNoise =
+        !wantsFinanceOrCivic &&
+        /\b(chamber\s+of\s+commerce|visitors?\s+bureau|economic\s+development|member\s+fdic|private\s+banking|branch\s+president|charter\s+president|federal\s+credit\s+union|insurance\s+planning\s+solutions)\b/i.test(
+          identityLower
         );
-        if (reMatch) {
-          matchedKeyword = reMatch[0];
-        }
-      }
 
-      // Fallback to strict non-generic tokens only if not a generic word
-      if (!matchedKeyword && !isRealEstateOrStrTarget) {
-        const stopWords = new Set([
-          "company", "companies", "services", "service", "firm", "firms", "agency", "group",
-          "local", "top", "best", "near", "office", "center", "practice", "real", "estate",
-          "management", "manager", "managers", "commercial", "residential", "short", "term",
-          "long", "mid", "full", "luxury", "team", "teams", "corporate", "executive",
-          "turnkey", "boutique", "private", "family", "home", "homes", "house", "houses",
-          "care", "system", "systems", "provider", "providers", "operator", "operators",
-          "solutions", "advisors", "specialists", "partners", "properties", "property",
-          "book", "direct", "active", "stay", "stays", "day", "days", "doors", "units",
-          "sales", "investment", "retail", "industrial", "leasing", "rental", "rentals",
-        ]);
-        const meaningfulShortTokens = new Set(["b2b", "b2c", "car", "crm", "erp", "pos", "seo", "ppc", "api", "app", "dtc", "smb", "med", "law"]);
+      if (isCivicOrBankNoise) {
+        discovered.set("niche_verified", {
+          key: "niche_verified",
+          value: "NO",
+          confidence: 0.96,
+          evidenceSnippet: "Institutional / banking / chamber / insurance site outside target ICP",
+          sourceUrl: primaryUrl,
+        });
+      } else {
+        // 1. Exact whole-word phrase match (1-word keywords must match in identity zone; multi-word phrases can match in identity zone or body)
         for (const kw of effectiveKeywords) {
-          const tokens = kw
-            .toLowerCase()
-            .split(/[^a-z0-9]+/)
-            .filter((t) => (t.length >= 4 && !stopWords.has(t)) || meaningfulShortTokens.has(t));
+          const kwClean = kw.trim().toLowerCase();
+          if (kwClean.length < 3) continue;
+          const isMultiWord = /\s/.test(kwClean);
           if (
-            tokens.length > 0 &&
-            tokens.some((t) =>
-              t.length <= 3 ? new RegExp(`\\b${t}\\b`, "i").test(fullLower) : fullLower.includes(t)
-            )
+            hasWholePhrase(identityLower, kwClean) ||
+            (isMultiWord && kwClean.length >= 8 && hasWholePhrase(fullLower, kwClean))
           ) {
             matchedKeyword = kw;
             break;
+          }
+        }
+
+        if (!matchedKeyword) {
+          for (const phrase of DOMAIN_ANCHOR_PHRASES) {
+            if (hasWholePhrase(joinedKeywords, phrase) && hasWholePhrase(fullLower, phrase)) {
+              matchedKeyword = phrase;
+              break;
+            }
+          }
+        }
+
+        // 2. Real Estate / STR specific anchor match ONLY when targetKeywords are Real Estate / STR
+        const isRealEstateOrStrTarget =
+          /\b(real\s*estate|realtor|realty|broker|property\s*management|vacation\s*rental|short[- ]term\s*rental|airbnb|vrbo|co-?host|corporate\s*housing|furnished|multifamily|leasing|cabin|villa|beach\s*house)\b/i.test(
+            joinedKeywords
+          );
+
+        if (!matchedKeyword && isRealEstateOrStrTarget) {
+          const reMatch = fullLower.match(
+            /\b(real\s+estate|realtors?|realty|brokerage|property\s+manag(?:ement|er|ers)|vacation\s+rentals?|short[- ]term\s+rentals?|airbnb|vrbo|co-?host(?:ing)?|corporate\s+housing|furnished\s+(?:apartments?|housing|rentals?)|serviced\s+apartments?|multifamily\s+(?:housing|properties|management)|tenant\s+representation|commercial\s+leasing|vacation\s+homes?|cabin\s+rentals?|villa\s+rentals?|beach\s+house\s+rentals?|guesty|hostaway|hospitable|ownerrez|appfolio|buildium)\b/i
+          );
+          if (reMatch) {
+            matchedKeyword = reMatch[0];
+          }
+        }
+
+        // 3. Universal multi-token Identity Zone match for ANY custom ICP (zero industry hardcoding):
+        //    Requires >=2 distinct meaningful tokens from a multi-word keyword (or the sole token of a 1-word keyword)
+        //    to appear as WHOLE WORDS inside the company's identity zone (title/meta/hero), never random footer text.
+        if (!matchedKeyword && !isRealEstateOrStrTarget) {
+          const genericStopWords = new Set([
+            "company", "companies", "services", "service", "firm", "firms", "group",
+            "local", "top", "best", "near", "office", "center", "practice",
+            "management", "manager", "managers", "commercial", "residential",
+            "full", "team", "teams", "corporate", "private", "solutions",
+            "advisors", "specialists", "partners", "provider", "providers",
+            "brand", "brands", "business", "businesses", "online", "store",
+          ]);
+          for (const kw of effectiveKeywords) {
+            const tokens = Array.from(
+              new Set(
+                kw
+                  .toLowerCase()
+                  .split(/[^a-z0-9]+/)
+                  .filter((t) => t.length >= 3 && !genericStopWords.has(t))
+              )
+            );
+            if (tokens.length === 0) continue;
+            const requiredHits = tokens.length >= 2 ? 2 : 1;
+            const hitsInIdentity = tokens.filter((t) => hasWholePhrase(identityLower, t)).length;
+            if (hitsInIdentity >= requiredHits) {
+              matchedKeyword = kw;
+              break;
+            }
           }
         }
       }

@@ -597,8 +597,8 @@ export async function startLeadDiscoveryAction(
       marketId: market.id,
       actor: `${actorName} (${market.name})`,
       maxCandidates: targetCount,
-      concurrency: 10,
-      pagesPerCompany: 4,
+      concurrency: 12,
+      pagesPerCompany: 3,
       providerFilter: undefined,
     });
 
@@ -623,8 +623,8 @@ export async function startLeadDiscoveryAction(
     (async () => {
       try {
         const counters = await executeRun(db, runId, {
-          timeoutMs: 6000,
-          maxWallClockMs: 1_800_000, // 30 mins: give engine plenty of time to find top quality leads
+          timeoutMs: 3800,
+          maxWallClockMs: 210_000, // 3.5 mins strict ceiling so discovery never hangs for hours
           autoEnrich: true,
         });
 

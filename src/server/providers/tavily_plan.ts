@@ -38,22 +38,24 @@ const STATE_CITIES: Record<string, string[]> = {
   SC: ["Charleston", "Columbia", "Greenville", "Myrtle Beach", "Hilton Head Island"],
 };
 
-const EXTRA_STATE_CITIES: Record<string, string[]> = {
-  TX: ["Frisco", "McKinney", "Irving", "Galveston", "Fredericksburg", "New Braunfels", "Corpus Christi", "Katy", "Sugar Land", "The Woodlands"],
-  FL: ["Destin", "Kissimmee", "Sarasota", "Clearwater", "West Palm Beach", "Boca Raton", "Key West", "Fort Myers", "Panama City Beach"],
-  GA: ["Sandy Springs", "Athens", "Blue Ridge"],
+const STR_RESORT_CITIES: Record<string, string[]> = {
+  TX: ["Galveston", "Fredericksburg", "New Braunfels", "Corpus Christi"],
+  FL: ["Destin", "Kissimmee", "Sarasota", "Clearwater", "Key West", "Fort Myers", "Panama City Beach"],
+  GA: ["Blue Ridge", "Savannah"],
   NC: ["Asheville", "Boone", "Outer Banks"],
-  AZ: ["Sedona", "Tempe", "Peoria", "Flagstaff"],
-  CA: ["Palm Springs", "Santa Barbara", "Newport Beach", "Anaheim"],
+  AZ: ["Sedona", "Flagstaff"],
+  CA: ["Palm Springs", "Santa Barbara", "Newport Beach"],
   CO: ["Breckenridge", "Vail", "Aspen", "Steamboat Springs"],
-  TN: ["Gatlinburg", "Pigeon Forge", "Sevierville", "Brentwood"],
+  TN: ["Gatlinburg", "Pigeon Forge", "Sevierville"],
 };
-for (const [st, extra] of Object.entries(EXTRA_STATE_CITIES)) {
-  STATE_CITIES[st] = Array.from(new Set([...(STATE_CITIES[st] || []), ...extra]));
-}
 
 const CITY_TO_STATE: Record<string, string> = {};
 for (const [st, cities] of Object.entries(STATE_CITIES)) {
+  for (const c of cities) {
+    CITY_TO_STATE[c.toLowerCase()] = st;
+  }
+}
+for (const [st, cities] of Object.entries(STR_RESORT_CITIES)) {
   for (const c of cities) {
     CITY_TO_STATE[c.toLowerCase()] = st;
   }
@@ -188,9 +190,17 @@ export function buildQueryPlan(input: {
     }
   }
 
-  // 2. Add major cities from targeted states as rotation/expansion
+  // 2. Add major metro cities from targeted states (only include resort/tourist towns when targeting STR/Airbnb)
+  const joinedKwEarly = kwList.join(" ").toLowerCase();
+  const wantsResortTowns =
+    /\b(airbnb|vrbo|vacation\s*rental|short[- ]term\s*rental|cabin|villa|beach\s*house)\b/i.test(
+      `${joinedKwEarly} ${input.subNiche || ""}`
+    );
   for (const st of states) {
-    const stateCities = STATE_CITIES[st] ?? [];
+    const baseCities = STATE_CITIES[st] ?? [];
+    const stateCities = wantsResortTowns
+      ? Array.from(new Set([...baseCities, ...(STR_RESORT_CITIES[st] ?? [])]))
+      : baseCities.slice(0, 6);
     for (const city of stateCities) {
       const key = `${city.toLowerCase()}|${st}`;
       if (!seenPlace.has(key)) {
@@ -384,7 +394,21 @@ export function isOffNicheSearchResult(input: {
     }
   }
 
-  // 2. Block Web Design, Digital Marketing, SEO, Software, Logistics, Freight, Moving & Staffing vendors unless targeted
+  // 1b. Block Chambers of Commerce, Municipal/Visitor Bureaus, Banks & Insurance unless explicitly in ICP
+  const wantsFinanceOrCivic =
+    /\b(bank|banking|credit\s*union|insurance|chamber\s*of\s*commerce|municipality|government|non-?profit)\b/i.test(
+      `${kwLower} ${subLower}`
+    );
+  if (!wantsFinanceOrCivic) {
+    if (
+      /\b(chamber\s+of\s+commerce|visitors?\s+bureau|economic\s+development\s+corp|federal\s+credit\s+union|community\s+bank|national\s+bank|private\s+banking|member\s+fdic|insurance\s+(?:agency|planning|brokers?|solutions))\b/i.test(
+        titleAndDomain
+      ) ||
+      /(?:chamber\.com|chamber\.org|banktx\.com|fcu\.org)/i.test(domainLower)
+    ) {
+      return true;
+    }
+  }
   const userWantsMarketingOrTech =
     /\b(web\s*design|web\s*dev|marketing|seo|digital|social\s*media|content|youtube|creator|video|podcast|studio|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai|coaching)\b/i.test(
       `${kwLower} ${subLower}`

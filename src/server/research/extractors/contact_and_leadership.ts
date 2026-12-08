@@ -541,8 +541,8 @@ export function extractLeadershipContacts(
       },
       {
         regex:
-          /(?:team\s+leader|team\s+lead|managing\s+director|broker\s+associate|designated\s+broker|principal\s+broker)\s*[:–-]?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/i,
-        defaultTitle: "Managing Broker / Principal",
+          /(?:team\s+leader|team\s+lead|managing\s+director|managing\s+partner|broker\s+associate|designated\s+broker|principal\s+broker)\s*[:–-]\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/i,
+        defaultTitle: "Managing Director / Principal",
         confidence: 0.93,
       },
     ];
@@ -589,7 +589,7 @@ export function extractLeadershipContacts(
         const nearby = findNearbyPhoneAndEmail(clean, text, pageEmails, companyMainPhone);
         addCandidate({
           fullName: clean,
-          title: "Licensed Agent / Broker",
+          title: "Leadership / Team",
           email: nearby.email,
           phone: nearby.phone,
           phoneType: nearby.phone ? nearby.phoneType : undefined,
@@ -599,17 +599,23 @@ export function extractLeadershipContacts(
       }
     }
 
-    // 6. Brand name extraction: "The John Doe Team" or "John Doe & Associates"
+    // 6. Brand name extraction ONLY when explicitly named after a Real Estate / Advisory firm ("The John Doe Realty Team")
     const brandPattern =
-      /^(?:Meet\s+(?:the\s+|our\s+team\s+at\s+)?|The\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\s+(?:Group|Team|& Associates|Associates|Realty|Real Estate|Partners|Properties|Brokerage|Advisors)\b/i;
+      /^(?:Meet\s+(?:the\s+|our\s+team\s+at\s+)?|The\s+)([A-Z][a-z]+\s+[A-Z][a-z]+)\s+(?:Realty|Real Estate|Brokerage|Associates|& Associates)\b/i;
     const brandMatch = brandPattern.exec(page.title);
-    if (brandMatch && brandMatch[1]) {
+    if (
+      brandMatch &&
+      brandMatch[1] &&
+      !/\b(Marketing|Digital|Media|Agency|Creative|Social|Content|Studio|Design|Consulting|Solutions|Services|Global|Group|Partners)\b/i.test(
+        brandMatch[1]
+      )
+    ) {
       const cleanBrandLead = cleanPersonName(brandMatch[1]);
       if (cleanBrandLead && text.includes(cleanBrandLead)) {
         const nearby = findNearbyPhoneAndEmail(cleanBrandLead, text, pageEmails, companyMainPhone);
         addCandidate({
           fullName: cleanBrandLead,
-          title: "Principal Broker / Founder",
+          title: "Founder / Principal",
           email: nearby.email,
           phone: nearby.phone,
           phoneType: nearby.phone ? nearby.phoneType : undefined,
