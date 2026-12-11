@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useTransition } from "react";
 import Link from "next/link";
@@ -7,6 +7,7 @@ import { type CallerLeadView } from "@/server/repo/caller";
 import {
   logCallFeedbackAction,
   assignLeadAction,
+  assignSelectedLeadsAction,
   autoDistributeLeadsAction,
   updateLeadCrmDetailsAction,
   updateLeadStatusQuickAction,
@@ -397,6 +398,38 @@ export function CallerClient({
         showToast(res.error || "Failed to distribute leads");
       }
     });
+  };
+
+  const handleAssignSelected = async (companyIds: string[], memberId: string) => {
+    if (companyIds.length === 0) return false;
+    const target = allMembers.find((m) => m.id === memberId);
+    const idSet = new Set(companyIds);
+    setQueue((prev) =>
+      prev.map((l) =>
+        idSet.has(l.companyId)
+          ? {
+              ...l,
+              assignedMemberId: memberId || null,
+              assignedMemberName: target?.name || null,
+            }
+          : l
+      )
+    );
+    const res = await assignSelectedLeadsAction({
+      companyIds,
+      memberId: memberId || null,
+      memberName: target?.name || null,
+    });
+    if (res.ok) {
+      showToast(
+        target
+          ? `Assigned ${res.assignedCount} selected leads to ${target.name}.`
+          : `Unassigned ${res.assignedCount} selected leads.`
+      );
+      return true;
+    }
+    showToast(res.error || "Failed to assign selected leads");
+    return false;
   };
 
   const handleAssignLead = async (leadId: string, memberId: string) => {
@@ -1649,6 +1682,7 @@ export function CallerClient({
             smartFields={smartFields}
             onSmartFieldChange={handleSmartFieldChange}
             onAssignLead={handleAssignLead}
+            onAssignSelected={handleAssignSelected}
             assignPendingId={assignPendingId}
             onAutoDistribute={handleAutoDistribute}
             distributePending={distributePending}

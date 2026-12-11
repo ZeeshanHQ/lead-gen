@@ -236,6 +236,31 @@ export async function assignLeadAction(input: {
   }
 }
 
+export async function assignSelectedLeadsAction(input: {
+  companyIds: string[];
+  memberId: string | null;
+  memberName: string | null;
+}) {
+  try {
+    const ids = Array.from(new Set((input.companyIds || []).filter(Boolean))).slice(0, 1000);
+    if (ids.length === 0) return { ok: false, error: "No leads selected" };
+    const db = await getDb();
+    const actor = await resolveCallerActor(db);
+    const { assignLeadToMember } = await import("@/server/repo/caller");
+    let assignedCount = 0;
+    for (const id of ids) {
+      await assignLeadToMember(db, id, input.memberId, input.memberName, actor);
+      assignedCount++;
+    }
+    revalidatePath("/caller");
+    revalidatePath("/leads");
+    revalidatePath("/");
+    return { ok: true, assignedCount };
+  } catch (err: any) {
+    return { ok: false, error: err.message || "Failed to assign selected leads" };
+  }
+}
+
 export async function autoDistributeLeadsAction(input: { marketId: string }) {
   try {
     const db = await getDb();

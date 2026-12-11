@@ -307,7 +307,7 @@ export async function prepareRunCandidates(
     // Pull a tight, high-signal candidate pool so discovery finishes in ~1-2 minutes instead of crawling hundreds of sites
     const poolLimit = runOpts?.mockPages
       ? maxCandidates
-      : Math.min(Math.max(Math.ceil(maxCandidates * 2.2), 30), 120);
+      : Math.min(Math.max(Math.ceil(maxCandidates * 3), 30), 180);
 
     const [existingDomainRows, priorRunRows] = await Promise.all([
       db
@@ -447,7 +447,7 @@ export async function prepareRunCandidates(
     // Deduplicate target company IDs
     const maxPoolToInspect = runOpts?.mockPages
       ? maxCandidates
-      : Math.min(Math.max(Math.ceil(maxCandidates * 2.2), 30), 120);
+      : Math.min(Math.max(Math.ceil(maxCandidates * 3), 30), 180);
   const uniqueCompanyIds = Array.from(new Set(companyIdsToResearch)).slice(0, maxPoolToInspect);
 
   // Bulk insert research jobs in DB as QUEUED
@@ -565,6 +565,7 @@ export async function executeQueuedBatch(
     }
 
     // Try dynamic replenishment if approved < target and mode is search discovery
+    const maxReplenishRounds = Math.min(Math.max(Math.ceil(maxCandidates / 10) + 3, 4), 12);
     const currentReplenish = Number((run.counters as any)?.replenishRound || 0);
     const isCurrentlyReplenishing =
       Boolean((run.counters as any)?.isReplenishing) &&
@@ -575,7 +576,7 @@ export async function executeQueuedBatch(
 
     if (
       (currentCounters.approvedCount || 0) < maxCandidates &&
-      currentReplenish < 2 &&
+      currentReplenish < maxReplenishRounds &&
       run.mode !== "test" &&
       run.mode !== "stale" &&
       run.mode !== "rejected" &&
@@ -583,7 +584,7 @@ export async function executeQueuedBatch(
     ) {
       const nextRound = currentReplenish + 1;
       const needed = maxCandidates - (currentCounters.approvedCount || 0);
-      const replenishLimit = Math.min(Math.max(Math.ceil(needed * 2.2), 25), 75);
+      const replenishLimit = Math.min(Math.max(Math.ceil(needed * 3), 30), 120);
       // Continue from where the previous search window ended (never overlap earlier windows)
       const nextQueryCursor = Number((run.counters as any)?.queryCursor || 0);
       const advancedQueryCursor = nextQueryCursor + discoveryWindowSize(replenishLimit);
@@ -748,7 +749,7 @@ export async function executeQueuedBatch(
         })
         .where(eq(researchRuns.id, runId));
 
-      if (nextRound < 2) {
+      if (nextRound < maxReplenishRounds) {
         recordRunTelemetry(runId, {
           stage: "REPLENISH",
           level: "info",
@@ -982,7 +983,8 @@ export async function executeRun(
         autoEnrich: runOpts?.autoEnrich ?? true,
       });
       consecutiveBatchErrors = 0;
-      if (res.isFinished || res.processed === 0) break;
+      if (res.isFinished) break;
+      if (res.processed === 0) await new Promise((resolve) => setTimeout(resolve, 500));
     } catch (batchErr: any) {
       consecutiveBatchErrors++;
       console.warn(`executeQueuedBatch transient error in executeRun (attempt ${consecutiveBatchErrors}/3):`, batchErr);

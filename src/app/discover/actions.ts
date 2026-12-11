@@ -624,7 +624,7 @@ export async function startLeadDiscoveryAction(
       try {
         const counters = await executeRun(db, runId, {
           timeoutMs: 3800,
-          maxWallClockMs: 210_000, // 3.5 mins strict ceiling so discovery never hangs for hours
+          maxWallClockMs: Math.min(Math.max(150_000 + targetCount * 6_000, 210_000), 900_000), // scales with target
           autoEnrich: true,
         });
 
@@ -925,7 +925,7 @@ export async function runLeadDiscoveryAction(
 
     const counters = await executeRun(db, runId, {
       timeoutMs: 6000,
-      maxWallClockMs: targetCount <= 25 ? 75000 : targetCount <= 50 ? 130000 : 240000,
+      maxWallClockMs: Math.min(Math.max(90_000 + targetCount * 6_000, 120_000), 900_000),
       autoEnrich: true,
     });
 

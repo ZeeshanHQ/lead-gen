@@ -73,6 +73,7 @@ export interface ProductMarketingCrmProps {
   smartFields: NicheSmartField[];
   onSmartFieldChange: (lead: CallerLeadView, field: NicheSmartField, value: string) => void;
   onAssignLead: (companyId: string, memberId: string) => void;
+  onAssignSelected: (companyIds: string[], memberId: string) => Promise<boolean>;
   assignPendingId: string | null;
   onAutoDistribute: () => void;
   distributePending: boolean;
@@ -116,6 +117,7 @@ export function ProductMarketingCrm({
   smartFields,
   onSmartFieldChange,
   onAssignLead,
+  onAssignSelected,
   assignPendingId,
   onAutoDistribute,
   distributePending,
@@ -144,6 +146,18 @@ export function ProductMarketingCrm({
   const [expandedIntelId, setExpandedIntelId] = useState<string | null>(null);
   const [expandedNotesIds, setExpandedNotesIds] = useState<Record<string, boolean>>({});
   const [visibleCount, setVisibleCount] = useState(50);
+
+  // Hand-picked multi-select (Owner): choose any leads and assign them to anyone
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectAssignTo, setSelectAssignTo] = useState("");
+  const [selectPending, setSelectPending] = useState(false);
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   // Bulk assign state for Owner
   const [bulkMemberId, setBulkMemberId] = useState("");
@@ -675,6 +689,69 @@ export function ProductMarketingCrm({
         </div>
       </div>
 
+      {/* Hand-pick Selection Bar (Owner) */}
+      {canManageSettings && filteredLeads.length > 0 && (
+        <div className="rounded-xl border border-violet-500/30 bg-violet-950/20 p-3 flex flex-wrap items-center gap-2.5 text-xs">
+          <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-200 font-semibold">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-violet-500 cursor-pointer"
+              checked={filteredLeads.length > 0 && filteredLeads.every((l) => selectedIds.has(l.companyId))}
+              onChange={(e) =>
+                setSelectedIds(e.target.checked ? new Set(filteredLeads.map((l) => l.companyId)) : new Set())
+              }
+            />
+            <span>Select all {filteredLeads.length} shown</span>
+          </label>
+          <span className="text-zinc-400">
+            <strong className="text-white">{selectedIds.size}</strong> selected
+          </span>
+          {selectedIds.size > 0 && (
+            <>
+              <select
+                value={selectAssignTo}
+                onChange={(e) => setSelectAssignTo(e.target.value)}
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white focus:outline-none"
+              >
+                <option value="">Choose who gets these leads...</option>
+                <option value="__UNASSIGN__">Unassigned (take back)</option>
+                {teamMembers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({ROLE_PRESETS[m.role]?.shortLabel || m.role})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!selectAssignTo || selectPending}
+                onClick={async () => {
+                  setSelectPending(true);
+                  const ok = await onAssignSelected(
+                    Array.from(selectedIds),
+                    selectAssignTo === "__UNASSIGN__" ? "" : selectAssignTo
+                  );
+                  setSelectPending(false);
+                  if (ok) {
+                    setSelectedIds(new Set());
+                    setSelectAssignTo("");
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-40 text-white font-bold transition cursor-pointer"
+              >
+                {selectPending ? "Assigning..." : `Assign ${selectedIds.size} Selected`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 text-zinc-300 hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Empty State */}
       {filteredLeads.length === 0 ? (
         <div className="p-10 text-center rounded-2xl border border-zinc-800/80 bg-[#121215] space-y-3">
@@ -707,7 +784,7 @@ export function ProductMarketingCrm({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-zinc-800 bg-[#13131a] text-[11px] uppercase tracking-wider text-zinc-400">
-                  <th className="py-3 px-3 font-semibold">#</th>
+                  <th className="py-3 px-3 font-semibold">{canManageSettings ? "Pick" : "#"}</th>
                   <th className="py-3 px-3 font-semibold">Company &amp; Website</th>
                   <th className="py-3 px-3 font-semibold">Decision Maker</th>
                   <th className="py-3 px-3 font-semibold">Business Email (1-Click Copy)</th>
@@ -740,7 +817,18 @@ export function ProductMarketingCrm({
                       key={lead.companyId}
                       className="hover:bg-white/[0.02] transition-colors align-middle"
                     >
-                      <td className="py-3 px-3 font-mono text-zinc-500">{idx + 1}</td>
+                      <td className="py-3 px-3 font-mono text-zinc-500">
+                        {canManageSettings ? (
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-violet-500 cursor-pointer"
+                            checked={selectedIds.has(lead.companyId)}
+                            onChange={() => toggleSelected(lead.companyId)}
+                          />
+                        ) : (
+                          idx + 1
+                        )}
+                      </td>
 
                       <td className="py-3 px-3 max-w-[220px]">
                         <div className="font-bold text-white truncate" title={lead.name}>
@@ -962,6 +1050,15 @@ export function ProductMarketingCrm({
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-800/80 pb-3">
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
+                      {canManageSettings && (
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-violet-500 cursor-pointer"
+                          checked={selectedIds.has(lead.companyId)}
+                          onChange={() => toggleSelected(lead.companyId)}
+                          title="Select this lead"
+                        />
+                      )}
                       <h2 className="text-base font-bold text-white tracking-tight">
                         {lead.name}
                       </h2>
