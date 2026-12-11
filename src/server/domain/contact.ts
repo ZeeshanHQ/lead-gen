@@ -208,15 +208,19 @@ export function pickBestContact(
 
   if (companyPhone) {
     const dm = verifiedDMs[0];
+    const fallbackEmailContact =
+      contacts.find((c) => c.email && c.emailType === "PUBLIC_BUSINESS") ??
+      contacts.find((c) => c.email && c.emailType !== "UNKNOWN") ??
+      contacts.find((c) => Boolean(c.email));
     return base({
       priority: 4,
       label: "COMPANY MAIN LINE",
-      contactId: dm?.id ?? null,
-      name: dm?.name ?? null,
-      title: dm?.title ?? null,
+      contactId: dm?.id ?? fallbackEmailContact?.id ?? null,
+      name: dm?.name ?? fallbackEmailContact?.name ?? null,
+      title: dm?.title ?? fallbackEmailContact?.title ?? null,
       phone: companyPhone,
       phoneType: "COMPANY_MAIN",
-      email: dm?.email ?? null,
+      email: dm?.email ?? fallbackEmailContact?.email ?? null,
       grade: dm ? "B" : "C",
       reason: dm
         ? "Decision maker verified, direct phone NOT FOUND. Use the company main line."

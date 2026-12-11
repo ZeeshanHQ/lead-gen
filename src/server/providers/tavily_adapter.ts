@@ -256,12 +256,17 @@ export class TavilyAdapter implements DiscoveryAdapter {
     );
 
     const offset = Math.abs(query.queryOffset ?? 0) % plan.length;
-    const batchSize = 6;
-    const maxBatches = Math.min(Math.max(Math.ceil(query.limit / 8), 4), 10);
-    let hitQuotaOrAuthError = false;
+    const batchSize = 3; // Gentle concurrency (3 at a time + inter-batch breathing room) avoids Tavily 429 burst limits
+    const maxBatches = Math.min(Math.max(Math.ceil((query.limit || 25) / 6), 5), 14);
+    let fatalError: SearchProviderError | null = null;
+    let consecutiveRateLimits = 0;
 
     for (let batch = 0; batch < maxBatches; batch++) {
-      if (candidates.length >= query.limit || hitQuotaOrAuthError) break;
+      if (candidates.length >= query.limit || fatalError) break;
+
+      if (batch > 0) {
+        await new Promise((r) => setTimeout(r, consecutiveRateLimits > 0 ? 2200 : 450));
+      }
 
       const chunk: typeof plan = [];
       for (let i = 0; i < batchSize; i++) {
@@ -269,18 +274,32 @@ export class TavilyAdapter implements DiscoveryAdapter {
         chunk.push(plan[idx]!);
       }
 
-      const results = await Promise.allSettled(
-        chunk.map((q) =>
-          runPlannedQuery(q, apiKey, {
-            maxResults: Math.min(Math.max(query.limit, 15), 20),
-            seenDomains,
-            excludeDomains: query.excludeDomains,
-            negativeKeywords: query.rule?.discovery?.negativeKeywords,
-            businessType: query.rule?.businessType,
-            timeoutMs: 8500,
-          })
-        )
-      );
+      const runWithRetry = async (q: typeof plan[number], qIdx: number): Promise<DiscoveredCandidate[]> => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            return await runPlannedQuery(q, apiKey, {
+              maxResults: 20,
+              seenDomains,
+              excludeDomains: query.excludeDomains,
+              excludeRotateOffset: offset + batch * batchSize + qIdx * 17,
+              negativeKeywords: query.rule?.discovery?.negativeKeywords,
+              subNiche: query.rule?.discovery?.subNiche,
+              businessType: query.rule?.businessType,
+              timeoutMs: 9000,
+            });
+          } catch (err: any) {
+            if (err instanceof SearchProviderError && err.retryable && attempt === 0) {
+              await new Promise((r) => setTimeout(r, 2500));
+              continue;
+            }
+            throw err;
+          }
+        }
+        return [];
+      };
+
+      const results = await Promise.allSettled(chunk.map((q, qIdx) => runWithRetry(q, qIdx)));
+      let batchHadRateLimit = false;
 
       for (const res of results) {
         if (res.status === "fulfilled") {
@@ -290,36 +309,48 @@ export class TavilyAdapter implements DiscoveryAdapter {
           }
         } else {
           const err = res.reason;
-          if (
-            (err instanceof SearchProviderError && err.fatal) ||
-            err?.message?.includes("Authentication") ||
-            err?.message?.includes("Quota") ||
-            err?.message?.includes("rejected")
-          ) {
-            hitQuotaOrAuthError = true;
-            console.warn("[Tavily Discovery] Quota/auth issue — falling back to free DuckDuckGo:", err?.message || err);
+          if (err instanceof SearchProviderError && err.fatal) {
+            fatalError = err;
+            console.warn("[Tavily Discovery] Fatal quota/auth issue:", err.message);
             break;
           }
-          console.warn("[Tavily Discovery] Query non-fatal failure:", err?.message || err);
+          if (err instanceof SearchProviderError && err.retryable) {
+            batchHadRateLimit = true;
+            console.warn("[Tavily Discovery] Transient rate limit (429), cooling down:", err.message);
+          } else {
+            console.warn("[Tavily Discovery] Query non-fatal failure:", err?.message || err);
+          }
         }
+      }
+
+      consecutiveRateLimits = batchHadRateLimit ? consecutiveRateLimits + 1 : 0;
+      if (consecutiveRateLimits >= 3) {
+        console.warn("[Tavily Discovery] Repeated rate limits after cooldown; yielding collected candidates cleanly.");
+        break;
       }
 
       // If we already have enough candidates to satisfy requested limit, don't execute next batch
       if (candidates.length >= query.limit) break;
     }
 
-    if (candidates.length < Math.min(query.limit, 5) && (hitQuotaOrAuthError || candidates.length === 0)) {
+    // Only try DuckDuckGo fallback if Tavily returned 0 results without hitting a fatal credit/auth wall
+    if (candidates.length === 0 && !fatalError) {
       const existingDomains = [
         ...(query.excludeDomains ?? []),
         ...Array.from(seenDomains),
       ];
       const fallbackCandidates = await runDuckDuckGoFallback(plan, {
-        limit: query.limit - candidates.length,
+        limit: query.limit,
         excludeDomains: existingDomains,
         negativeKeywords: query.rule?.discovery?.negativeKeywords,
         businessType: query.rule?.businessType,
+        queryOffset: offset,
       });
       candidates.push(...fallbackCandidates);
+    }
+
+    if (candidates.length === 0 && fatalError) {
+      throw fatalError;
     }
 
     return candidates;

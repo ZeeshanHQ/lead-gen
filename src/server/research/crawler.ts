@@ -412,12 +412,14 @@ export async function crawlWebsite(
     }
   }
 
-  // Ensure /contact and /about are probed if no explicit contact/about link was discovered on homepage
+  // Ensure /contact, /contact-us and /about are probed if homepage omitted obvious nav links
   const hasContactCandidate = Array.from(candidates.keys()).some((u) => /contact/i.test(u));
   const hasAboutCandidate = Array.from(candidates.keys()).some((u) => /about|team/i.test(u));
   if (!hasContactCandidate && isPathAllowed("/contact", disallowedPaths)) {
     const contactUrl = `${baseOrigin}/contact`;
-    if (!visited.has(contactUrl)) candidates.set(contactUrl, 35);
+    if (!visited.has(contactUrl)) candidates.set(contactUrl, 38);
+    const contactUsUrl = `${baseOrigin}/contact-us`;
+    if (!visited.has(contactUsUrl)) candidates.set(contactUsUrl, 34);
   }
   if (!hasAboutCandidate && isPathAllowed("/about", disallowedPaths)) {
     const aboutUrl = `${baseOrigin}/about`;

@@ -211,6 +211,19 @@ export async function prepareRunCandidates(
 
   if (!run) throw new Error(`Run ${runId} not found`);
 
+  // Guard: if this run was already prepared (even if initial search returned 0 candidates),
+  // never re-run initial search intake twice when executeRun() begins.
+  if ((run.counters as any)?.prepared) {
+    const totalJobs = await db
+      .select({ id: researchJobs.id })
+      .from(researchJobs)
+      .where(eq(researchJobs.runId, runId));
+    return {
+      candidatesCount: (run.counters as any)?.totalCandidates || totalJobs.length,
+      jobsCount: totalJobs.length,
+    };
+  }
+
   // Check if jobs are already queued or created for this run
   const existingJobs = await db
     .select({ id: researchJobs.id })
@@ -432,6 +445,7 @@ export async function prepareRunCandidates(
       .set({
         counters: {
           ...currentCounters,
+          prepared: true,
           totalCandidates: totalDiscoveredCount,
           createdCompanies: intakeResult.createdCount,
           duplicatesMerged: intakeResult.duplicateCount,
@@ -821,7 +835,7 @@ export async function executeQueuedBatch(
       if (!job.companyId) return;
       try {
         const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Job execution timeout (12000ms exceeded)")), 12000)
+          setTimeout(() => reject(new Error("Job execution timeout (25000ms exceeded)")), 25000)
         );
 
         const result: ResearchResult = await Promise.race([

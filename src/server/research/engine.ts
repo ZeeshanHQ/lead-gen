@@ -260,26 +260,11 @@ export async function researchCompany(
     };
   }
 
-  const [marketRow] = await db
-    .select()
-    .from(markets)
-    .where(eq(markets.id, company.marketId))
-    .limit(1);
-
-  // 2. Mark status as RESEARCHING
-  await db
-    .update(companies)
-    .set({ status: "RESEARCHING", updatedAt: new Date() })
-    .where(eq(companies.id, companyId));
-
-  await audit(db, {
-    actor,
-    action: "company.research_started",
-    entityType: "company",
-    entityId: companyId,
-    companyId,
-    details: { domain: company.domain, website: company.website, runId, marketId: company.marketId },
-  });
+  const [, marketRows] = await Promise.all([
+    db.update(companies).set({ status: "RESEARCHING", updatedAt: new Date() }).where(eq(companies.id, companyId)),
+    db.select().from(markets).where(eq(markets.id, company.marketId)).limit(1),
+  ]);
+  const marketRow = marketRows[0];
 
   // 3. Resolve active rule set for this company's market
   let activeRule = options.ruleConfig;

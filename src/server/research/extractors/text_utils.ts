@@ -111,6 +111,43 @@ export function extractPhonesFromHtml(html: string): string[] {
 /**
  * Finds all email addresses in HTML (from mailto: links or text).
  */
+function decodeCfEmail(hex: string): string | null {
+  try {
+    const clean = hex.trim().replace(/^#/, "");
+    if (clean.length < 4 || clean.length % 2 !== 0) return null;
+    const key = parseInt(clean.slice(0, 2), 16);
+    if (Number.isNaN(key)) return null;
+    let out = "";
+    for (let i = 2; i < clean.length; i += 2) {
+      const byte = parseInt(clean.slice(i, i + 2), 16);
+      if (Number.isNaN(byte)) return null;
+      out += String.fromCharCode(byte ^ key);
+    }
+    return out.includes("@") ? out.trim().toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+function isUsableEmail(candidate: string): boolean {
+  const e = candidate.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,12}$/.test(e)) return false;
+  if (
+    /\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?|pdf|mp4)$/.test(e) ||
+    e.includes("sentry") ||
+    e.includes("wixpress") ||
+    e.includes("example.com") ||
+    e.includes("example.org") ||
+    e.includes("domain.com") ||
+    e.includes("yoursite.com") ||
+    e.includes("email.com") ||
+    /^(example|your|name|user|test|noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster|abuse|wordpress)@/i.test(e)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function extractEmailsFromHtml(html: string): string[] {
   const $ = cheerio.load(html);
   const emails = new Set<string>();
@@ -118,11 +155,42 @@ export function extractEmailsFromHtml(html: string): string[] {
   // mailto:
   $('a[href^="mailto:"]').each((_, el) => {
     const raw = $(el).attr("href")?.replace(/^mailto:/i, "").split("?")[0] || "";
-    const clean = raw.trim().toLowerCase();
-    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) && !clean.includes("example.com")) {
+    let clean = raw.trim().toLowerCase();
+    try { clean = decodeURIComponent(clean); } catch {}
+    if (isUsableEmail(clean)) {
       emails.add(clean);
     }
   });
+
+  // Cloudflare obfuscated emails (data-cfemail / /cdn-cgi/l/email-protection#...)
+  $("[data-cfemail]").each((_, el) => {
+    const hex = $(el).attr("data-cfemail") || "";
+    const decoded = decodeCfEmail(hex);
+    if (decoded && isUsableEmail(decoded)) emails.add(decoded);
+  });
+  $('a[href*="/cdn-cgi/l/email-protection#"]').each((_, el) => {
+    const href = $(el).attr("href") || "";
+    const hex = href.split("#")[1] || "";
+    const decoded = decodeCfEmail(hex);
+    if (decoded && isUsableEmail(decoded)) emails.add(decoded);
+  });
+
+  // JSON-LD email fields
+  try {
+    const jsonLds = extractJsonLd(html);
+    for (const item of jsonLds) {
+      if (typeof item?.email === "string") {
+        const clean = item.email.replace(/^mailto:/i, "").trim().toLowerCase();
+        if (isUsableEmail(clean)) emails.add(clean);
+      }
+      if (typeof item?.contactPoint?.email === "string") {
+        const clean = item.contactPoint.email.replace(/^mailto:/i, "").trim().toLowerCase();
+        if (isUsableEmail(clean)) emails.add(clean);
+      }
+    }
+  } catch {
+    // non-blocking
+  }
 
   // text scan
   const text = $("body").text();
@@ -130,13 +198,7 @@ export function extractEmailsFromHtml(html: string): string[] {
   let m;
   while ((m = emailRegex.exec(text)) !== null) {
     const candidate = m[0].toLowerCase();
-    if (
-      !candidate.endsWith(".png") &&
-      !candidate.endsWith(".jpg") &&
-      !candidate.includes("sentry") &&
-      !candidate.includes("wixpress") &&
-      !candidate.includes("example.com")
-    ) {
+    if (isUsableEmail(candidate)) {
       emails.add(candidate);
     }
   }

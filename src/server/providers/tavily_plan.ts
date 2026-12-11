@@ -569,6 +569,7 @@ export class SearchProviderError extends Error {
   constructor(
     message: string,
     public fatal: boolean,
+    public retryable = false,
   ) {
     super(message);
     this.name = "SearchProviderError";
@@ -583,6 +584,7 @@ export async function runPlannedQuery(
     maxResults?: number;
     seenDomains?: Set<string>;
     excludeDomains?: string[];
+    excludeRotateOffset?: number;
     negativeKeywords?: string[];
     subNiche?: string;
     businessType?: "residential" | "commercial" | "both";
@@ -591,11 +593,18 @@ export async function runPlannedQuery(
 ): Promise<DiscoveredCandidate[]> {
   const seen = opts.seenDomains ?? new Set<string>();
 
-  // Already-acquired domains go FIRST so the search engine itself skips them and fills its
-  // result slots with genuinely new companies (aggregators are also filtered client-side).
+  // Rotate the 90-domain exclude slice when DB has >90 rows so Tavily discovers fresh prospects
   const userExcludes = (opts.excludeDomains ?? []).map((d) => d.toLowerCase().replace(/^www\./, ""));
+  let slicedUserExcludes = userExcludes;
+  if (userExcludes.length > 90) {
+    const start = Math.abs(opts.excludeRotateOffset ?? 0) % userExcludes.length;
+    slicedUserExcludes = [
+      ...userExcludes.slice(start, start + 90),
+      ...userExcludes.slice(0, Math.max(0, 90 - (userExcludes.length - start))),
+    ];
+  }
   const dynamicExcludes = Array.from(
-    new Set([...userExcludes.slice(0, 90), ...EXCLUDED_AGGREGATOR_DOMAINS, ...userExcludes.slice(90)])
+    new Set([...slicedUserExcludes.slice(0, 90), ...EXCLUDED_AGGREGATOR_DOMAINS])
   ).slice(0, 140);
 
   const response = await fetch("https://api.tavily.com/search", {
@@ -614,12 +623,15 @@ export async function runPlannedQuery(
   if (!response.ok) {
     const body = (await response.text().catch(() => "")).slice(0, 160);
     if (response.status === 401 || response.status === 403) {
-      throw new SearchProviderError("Search provider rejected the API key. Check TAVILY_API_KEY in Vercel.", true);
+      throw new SearchProviderError("Search provider rejected the API key. Check TAVILY_API_KEY.", true, false);
     }
-    if (response.status === 429 || response.status === 432 || response.status === 433) {
-      throw new SearchProviderError("Search provider credit/rate limit reached. Top up Tavily or retry later.", true);
+    if (response.status === 429) {
+      throw new SearchProviderError("Search provider rate limit hit (HTTP 429) — backing off and retrying.", false, true);
     }
-    throw new SearchProviderError(`Search provider returned HTTP ${response.status}: ${body}`, false);
+    if (response.status === 432 || response.status === 433) {
+      throw new SearchProviderError("Tavily monthly credit/plan limit reached (HTTP 432/433). Top up Tavily or switch key.", true, false);
+    }
+    throw new SearchProviderError(`Search provider returned HTTP ${response.status}: ${body}`, false, response.status >= 500);
   }
 
   const data = (await response.json()) as { results?: Array<Record<string, unknown>> };

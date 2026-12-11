@@ -33,8 +33,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Run not found" }, { status: 404 });
     }
 
-    // Serverless Driver: If run is RUNNING, execute the next chunk of queued jobs in this active HTTP cycle
-    if (runRow.status === "RUNNING") {
+    // Serverless Driver: Only step batch from /status on Vercel serverless, OR if the persistent
+    // background runner stalled for >25s — avoids racing with executeRun() and doubling search API calls!
+    const isStaleRunner =
+      !runRow.updatedAt || Date.now() - new Date(runRow.updatedAt).getTime() > 25_000;
+    if (runRow.status === "RUNNING" && (Boolean(process.env.VERCEL) || isStaleRunner)) {
       try {
         await executeQueuedBatch(db, runId, 2);
         const [refreshed] = await db
@@ -80,8 +83,8 @@ export async function GET(req: NextRequest) {
       const res = j.result as any;
       if (j.status === "COMPLETED" && res) {
         const isApproved =
-          (res.status === "APPROVED" || res.status === "NEEDS_REVIEW") &&
-          res.icpScore >= 60;
+          res.status === "APPROVED" ||
+          (res.status === "NEEDS_REVIEW" && res.icpScore >= 40);
         const timeStr = j.finishedAt.toTimeString().slice(0, 8);
         if (isApproved) {
           dbLogs.push({

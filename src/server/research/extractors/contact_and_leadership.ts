@@ -209,6 +209,16 @@ export function extractLeadershipContacts(
 ): ContactCandidate[] {
   const candidates: ContactCandidate[] = [];
   const seenNames = new Set<string>();
+  const allDiscoveredEmails: Array<{ email: string; sourceUrl: string }> = [];
+  const seenEmailsSet = new Set<string>();
+  let primaryHost = "";
+  if (pages[0]?.url) {
+    try {
+      primaryHost = new URL(pages[0].url).hostname.replace(/^www\./i, "").toLowerCase();
+    } catch {
+      primaryHost = "";
+    }
+  }
   const customTitleList = (targetTitles || []).map((t) => t.trim()).filter((t) => t.length >= 2);
   const customTitleRegex =
     customTitleList.length > 0
@@ -258,6 +268,12 @@ export function extractLeadershipContacts(
   for (const page of pagesToScan) {
     const $ = cheerio.load(page.html);
     const pageEmails = extractEmailsFromHtml(page.html);
+    for (const em of pageEmails) {
+      if (!seenEmailsSet.has(em)) {
+        seenEmailsSet.add(em);
+        allDiscoveredEmails.push({ email: em, sourceUrl: page.url });
+      }
+    }
     const text = page.cleanText || "";
 
     const addCandidate = (c: ContactCandidate) => {
@@ -644,6 +660,44 @@ export function extractLeadershipContacts(
           phoneType: "PROFESSIONAL_MOBILE",
           confidence: 0.94,
           sourceUrl: page.url,
+        });
+      }
+    }
+  }
+
+  // 8. Always preserve a verified published business email on at least one contact when
+  // emails exist on the company's website (crucial for Email Outreach / Product Marketing
+  // and sites like brandarrow.com that publish info@ / hello@ without printing "First Last, CEO").
+  const hasAnyEmailOnContacts = candidates.some((c) => Boolean(c.email && c.email.includes("@")));
+  if (!hasAnyEmailOnContacts && allDiscoveredEmails.length > 0) {
+    const rankedEmails = [...allDiscoveredEmails].sort((a, b) => {
+      const scoreEmail = (em: string) => {
+        const [local = "", dom = ""] = em.split("@");
+        let s = 0;
+        if (primaryHost && (dom === primaryHost || dom.endsWith(`.${primaryHost}`))) s += 50;
+        if (!/^(support|billing|privacy|legal|abuse|careers|jobs)$/.test(local)) s += 20;
+        if (/^(hello|hi|info|contact|team|growth|partners|sales|inquiries|newbiz|business)$/.test(local)) s += 15;
+        else if (/^[a-z]{2,15}(\.[a-z]{2,15})?$/.test(local)) s += 25; // personal-looking first name / founder email
+        return s;
+      };
+      return scoreEmail(b.email) - scoreEmail(a.email);
+    });
+
+    const bestEmailItem = rankedEmails[0];
+    if (bestEmailItem) {
+      const existingDmWithoutEmail = candidates.find((c) => !c.email);
+      if (existingDmWithoutEmail) {
+        existingDmWithoutEmail.email = bestEmailItem.email;
+      } else {
+        // Note: "Team / Inquiries" intentionally fails isValidPersonName() so it satisfies
+        // requireEmail without ever spoofing requireDecisionMaker.
+        candidates.push({
+          fullName: "Team / Inquiries",
+          title: "Business Contact",
+          email: bestEmailItem.email,
+          phone: null,
+          confidence: 0.9,
+          sourceUrl: bestEmailItem.sourceUrl,
         });
       }
     }

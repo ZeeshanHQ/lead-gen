@@ -52,17 +52,20 @@ export async function runDuckDuckGoFallback(
     excludeDomains?: string[];
     negativeKeywords?: string[];
     businessType?: "residential" | "commercial" | "both";
+    queryOffset?: number;
   }
 ): Promise<DiscoveredCandidate[]> {
   const seenDomains = new Set<string>(
     (options.excludeDomains ?? []).map((d) => d.toLowerCase().replace(/^www\./, ""))
   );
   const candidates: DiscoveredCandidate[] = [];
-  const maxQueries = Math.min(plan.length, 6);
+  if (plan.length === 0) return candidates;
+  const maxQueries = Math.min(plan.length, 4);
+  const startOffset = Math.abs(options.queryOffset ?? 0) % plan.length;
 
   for (let i = 0; i < maxQueries; i++) {
     if (candidates.length >= options.limit) break;
-    const q = plan[i]!;
+    const q = plan[(startOffset + i) % plan.length]!;
 
     try {
       const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q.queryText)}`;
@@ -72,10 +75,13 @@ export async function runDuckDuckGoFallback(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
           Accept: "text/html,application/xhtml+xml",
         },
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(3000),
       });
 
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (i === 0) break; // Abort fast when DDG challenges/blocks this host IP
+        continue;
+      }
       const html = await res.text();
       const $ = cheerio.load(html);
 
@@ -125,7 +131,8 @@ export async function runDuckDuckGoFallback(
         });
       });
     } catch {
-      // Non-fatal: move to next planned query
+      // Abort fast if network cannot reach html.duckduckgo.com (prevents 54s dead hangs)
+      if (i === 0) break;
     }
   }
 

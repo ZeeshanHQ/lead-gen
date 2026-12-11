@@ -597,7 +597,7 @@ export async function startLeadDiscoveryAction(
       marketId: market.id,
       actor: `${actorName} (${market.name})`,
       maxCandidates: targetCount,
-      concurrency: 12,
+      concurrency: 8,
       pagesPerCompany: 3,
       providerFilter: undefined,
     });
@@ -611,15 +611,7 @@ export async function startLeadDiscoveryAction(
     const assignMemberId = !isOwnerOrManager && activeMember.id !== "guest" ? activeMember.id : null;
     const assignMemberName = !isOwnerOrManager && activeMember.id !== "guest" ? activeMember.name : null;
 
-    // Immediately prepare candidates in DB and run first batch synchronously
-    try {
-      await prepareRunCandidates(db, runId);
-      await executeQueuedBatch(db, runId, 2);
-    } catch (prepErr) {
-      console.error("Initial candidate preparation/batch error:", prepErr);
-    }
-
-    // Execute in background so the client receives the runId instantly without timeouts
+    // Execute in background immediately so the client gets runId instantly and never runs duplicate intake/search
     (async () => {
       try {
         const counters = await executeRun(db, runId, {
