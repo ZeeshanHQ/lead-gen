@@ -7,7 +7,13 @@ import { SESSION_COOKIE, verifySession } from "@/server/session";
  * static assets needs a valid signed session. Real authorization (roles,
  * niche scope) is enforced again on the server in pages and actions.
  */
-const PUBLIC_PREFIXES = ["/login", "/invite/", "/api/health", "/api/dialer/webhook"];
+const PUBLIC_PREFIXES = [
+  "/login",
+  "/invite/",
+  "/api/health",
+  "/api/dialer/webhook",
+  "/api/calendly/webhook",
+];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
