@@ -143,6 +143,7 @@ export function ProductMarketingCrm({
   const [dateFilter, setDateFilter] = useState<"ALL" | "TODAY" | "YESTERDAY" | "OLDER">("ALL");
   const [search, setSearch] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [switchingToId, setSwitchingToId] = useState<string | null>(null);
   const [expandedIntelId, setExpandedIntelId] = useState<string | null>(null);
   const [expandedNotesIds, setExpandedNotesIds] = useState<Record<string, boolean>>({});
   const [visibleCount, setVisibleCount] = useState(50);
@@ -356,10 +357,17 @@ export function ProductMarketingCrm({
                     <button
                       key={vm.id}
                       type="button"
-                      onClick={() => {
-                        if (!isActiveVm) void onSwitchMarket(vm.id);
+                      disabled={Boolean(switchingToId)}
+                      onClick={async () => {
+                        if (isActiveVm || switchingToId) return;
+                        setSwitchingToId(vm.id);
+                        try {
+                          await onSwitchMarket(vm.id);
+                        } finally {
+                          setSwitchingToId(null);
+                        }
                       }}
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 ${
                         isActiveVm
                           ? vm.key === "product_marketing"
                             ? "bg-violet-500 text-white shadow-sm"
@@ -367,7 +375,7 @@ export function ProductMarketingCrm({
                           : "text-zinc-400 hover:text-white"
                       }`}
                     >
-                      {vm.name}
+                      {switchingToId === vm.id ? "Switching..." : vm.name}
                     </button>
                   );
                 })}
@@ -1175,7 +1183,7 @@ export function ProductMarketingCrm({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 hover:bg-emerald-900/60 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:text-white transition cursor-pointer"
                     >
                       <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Book Demo</span>
+                      <span>{emailStage.key === "DEMO_BOOKED" ? "Track / Book Demo" : "Book Demo"}</span>
                     </button>
 
                     {canEditContacts && (
@@ -1514,21 +1522,21 @@ export function ProductMarketingCrm({
       )}
 
       {/* =====================================================================
-          LOG EMAIL OUTCOME MODAL (100% Email Marketing Vocabulary)
+          LOG EMAIL OUTCOME MODAL (Responsive • 100% Email Marketing Vocabulary)
          ===================================================================== */}
       {outcomeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-zinc-700/80 bg-[#121215] shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/50">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-300">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm">
+          <div className="w-full max-w-lg max-h-[92vh] flex flex-col rounded-2xl border border-zinc-700/80 bg-[#121215] shadow-2xl overflow-hidden">
+            <div className="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-zinc-800 flex items-center justify-between gap-3 bg-zinc-900/50">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-300 shrink-0">
                   <MailCheck className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-white">
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-bold text-white truncate">
                     Log Email Outcome &mdash; {outcomeTarget.name}
                   </h3>
-                  <p className="text-[11px] text-zinc-400">
+                  <p className="text-[11px] text-zinc-400 truncate">
                     Record your outreach status, reply notes, and next email follow-up date.
                   </p>
                 </div>
@@ -1536,13 +1544,17 @@ export function ProductMarketingCrm({
               <button
                 type="button"
                 onClick={() => setOutcomeTarget(null)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={submitOutcomeModal} className="p-5 space-y-4 text-xs">
+            <form
+              id="pm-email-outcome-form"
+              onSubmit={submitOutcomeModal}
+              className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs"
+            >
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2">
                   Select Email Outreach Outcome
@@ -1644,24 +1656,25 @@ export function ProductMarketingCrm({
                   className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
                 />
               </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => setOutcomeTarget(null)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-medium cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-violet-500 hover:bg-violet-400 text-white font-bold shadow-sm transition cursor-pointer"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Save Email Outcome</span>
-                </button>
-              </div>
             </form>
+
+            <div className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-zinc-800 bg-zinc-950/90 text-xs">
+              <button
+                type="button"
+                onClick={() => setOutcomeTarget(null)}
+                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="pm-email-outcome-form"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-violet-500 hover:bg-violet-400 text-white font-bold shadow-sm transition cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Save Email Outcome</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

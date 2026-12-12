@@ -111,7 +111,7 @@ export function buildColdCallerBattlecard(params: {
     bullets.push(`🏢 Portfolio Scale: ~${doorsManaged} Listings / Doors Managed`);
   }
 
-  if (avgPropertyVal) {
+  if (avgPropertyVal && !isProductMarketing && !isHvac) {
     bullets.push(`🏡 High-Ticket Inventory: Average Property Value ${avgPropertyVal} (High Commission Potential)`);
   }
 

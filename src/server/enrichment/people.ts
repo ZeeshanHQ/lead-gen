@@ -88,7 +88,8 @@ const ENTITY_AND_JUNK_WORDS = new Set([
   "headaches", "headache", "honest", "trusted", "proven", "easy", "effortless", "happiness", "satisfaction",
   "comprehensive", "reports", "current", "owners", "cutting", "edge", "estimated", "performance",
   "feel", "confident", "fewer", "transparent", "effective", "highly", "overlays", "access", "refer", "friend",
-  "same", "day", "amazing", "strategic", "truly"
+  "same", "day", "amazing", "strategic", "truly",
+  "creative", "visionaries", "productions", "podcast", "podcasting", "two"
 ]);
 
 const COMMON_REAL_NAMES = new Set([

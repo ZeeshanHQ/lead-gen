@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { companies, markets, researchRules, systemSettings } from "../db/schema";
 import { DEFAULT_TENANTS } from "../db/bootstrap";
@@ -339,12 +339,33 @@ export async function switchActiveMarket(
   marketId: string,
   actor = "local-user"
 ): Promise<MarketView> {
-  const [allMarkets, { activeMember }] = await Promise.all([
-    listMarkets(db),
+  // Fast single-row lookup instead of full-table listMarkets() COUNT(*) GROUP BY scan
+  const [marketRows, { activeMember }] = await Promise.all([
+    db
+      .select()
+      .from(markets)
+      .where(or(eq(markets.id, marketId), eq(markets.key, marketId)))
+      .limit(1),
     getActiveTeamMember(db),
   ]);
-  const found = allMarkets.find((m) => m.id === marketId || m.key === marketId);
-  if (!found) throw new Error("Target niche not found");
+  const r = marketRows[0];
+  if (!r) throw new Error("Target niche not found");
+
+  const cfg = (r.config as Record<string, any>) ?? {};
+  const found: MarketView = {
+    id: r.id,
+    key: r.key,
+    name: r.name,
+    description: r.description || "",
+    status: r.status,
+    tenantId: (cfg.tenantId as string) || "tenant_main",
+    category: (cfg.category as string) || r.key,
+    icon: (cfg.icon as string) || (cfg.category as string) || r.key,
+    keywords: Array.isArray(cfg.keywords) ? cfg.keywords : [],
+    leadCount: 0,
+    reviewCount: 0,
+    approvedCount: 0,
+  };
 
   if (
     activeMember &&

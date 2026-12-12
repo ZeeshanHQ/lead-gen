@@ -464,7 +464,7 @@ export const emailActivities = pgTable(
 export const meetingStatusEnum = ["SCHEDULED", "ATTENDED", "NO_SHOW", "RESCHEDULED", "CANCELLED"] as const;
 export type MeetingStatus = (typeof meetingStatusEnum)[number];
 
-export const meetingPlatformEnum = ["ZOOM", "GOOGLE_MEET", "PHONE", "IN_PERSON"] as const;
+export const meetingPlatformEnum = ["CALENDLY", "GOOGLE_MEET", "ZOOM", "TEAMS", "PHONE", "IN_PERSON"] as const;
 export type MeetingPlatform = (typeof meetingPlatformEnum)[number];
 
 export const meetingOutcomeEnum = ["QUALIFIED", "NOT_QUALIFIED", "PROPOSAL_SENT", "LOST"] as const;

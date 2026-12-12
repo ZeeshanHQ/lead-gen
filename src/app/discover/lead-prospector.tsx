@@ -575,7 +575,7 @@ export function LeadProspector({
   }, [activeMarket, initialRule, initialGate, initialLeads, initialTotalCount, initialCrmReadyCount]);
 
   const handleSwitchNicheInline = (marketId: string) => {
-    if (!marketId || marketId === nicheInfo?.id) return;
+    if (!marketId || marketId === nicheInfo?.id || isPending) return;
     const targetMarket = allMarkets.find((m) => m.id === marketId);
     if (targetMarket) {
       setNicheInfo(targetMarket);

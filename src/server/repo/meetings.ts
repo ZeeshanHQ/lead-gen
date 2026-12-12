@@ -110,7 +110,11 @@ export async function bookDiscoveryMeeting(
     throw new Error(`Invalid meeting date: ${input.meetingAt}`);
   }
 
-  const platform: MeetingPlatform = input.platform || "ZOOM";
+  const platform: MeetingPlatform = input.platform || "CALENDLY";
+  const cleanMeetingUrl = input.meetingUrl?.trim() || "";
+  if (!cleanMeetingUrl) {
+    throw new Error("A valid meeting link / URL (Calendly, Google Meet, or Zoom) is required.");
+  }
   const now = new Date();
 
   // 1. Insert into meetings table
@@ -120,7 +124,7 @@ export async function bookDiscoveryMeeting(
       companyId: input.companyId,
       meetingAt: meetingDate,
       platform,
-      meetingUrl: input.meetingUrl?.trim() || null,
+      meetingUrl: cleanMeetingUrl,
       attendeeName: input.attendeeName?.trim() || null,
       attendeeEmail: input.attendeeEmail?.trim().toLowerCase() || null,
       bookedBy: input.bookedBy.trim(),
@@ -424,32 +428,38 @@ export async function updateMeetingOutcome(
         )
       );
 
-    // 3. Auto-schedule high-priority recovery CALL activity in +4 hours
-    const recoveryDueAt = new Date(Date.now() + 4 * 60 * 60 * 1000);
-    const recoveryFollowUpPkt = formatFollowUpPkt(recoveryDueAt.getTime());
+    // 3. Auto-schedule high-priority recovery CALL/FOLLOW-UP activity in +4 hours (or custom date)
+    const recoveryDueAt = input.newMeetingAt
+      ? new Date(input.newMeetingAt)
+      : new Date(Date.now() + 4 * 60 * 60 * 1000);
+    const safeRecoveryDue = isNaN(recoveryDueAt.getTime())
+      ? new Date(Date.now() + 4 * 60 * 60 * 1000)
+      : recoveryDueAt;
+    const recoveryFollowUpPkt = formatFollowUpPkt(safeRecoveryDue.getTime());
 
     await createActivity(db, {
       companyId: meeting.companyId,
       type: "CALL",
       status: "TODO",
-      dueAt: recoveryDueAt,
+      dueAt: safeRecoveryDue,
       assignedMemberId: company.assignedMemberId,
       assignedMemberName: company.assignedMemberName,
-      notes: "No-show recovery call — reschedule discovery meeting",
+      notes: "No-show recovery follow-up — re-engage & reschedule meeting",
       referenceId: meeting.id,
     });
 
-    const logEntry = `[${timeStr} • ${input.actor} (Meeting No-Show)]: Prospect was a no-show for discovery call. Scheduled recovery call in +4 hours.${
+    const logEntry = `[${timeStr} • ${input.actor} (Meeting No-Show)]: Prospect did not join the scheduled meeting. Auto-scheduled recovery follow-up (${recoveryFollowUpPkt}).${
       input.outcomeNotes ? ` • Notes: ${input.outcomeNotes.trim()}` : ""
     }`;
 
     const updatedNotes = prependLogEntry(company.notes, logEntry, recoveryFollowUpPkt);
 
-    // Update company next_follow_up_at so lead re-enters the active calling queue
+    // Move company out of terminal MEETING_BOOKED into NURTURE so it re-enters active Follow-Ups & Focus Queue
     await db
       .update(companies)
       .set({
-        nextFollowUpAt: recoveryDueAt,
+        status: "NURTURE",
+        nextFollowUpAt: safeRecoveryDue,
         notes: updatedNotes,
         updatedAt: now,
       })
@@ -463,12 +473,12 @@ export async function updateMeetingOutcome(
       entityId: meeting.id,
       companyId: meeting.companyId,
       details: {
-        recoveryDueAt: recoveryDueAt.toISOString(),
+        recoveryDueAt: safeRecoveryDue.toISOString(),
         outcomeNotes: input.outcomeNotes || null,
       },
     });
 
-    return { ok: true, status: "NO_SHOW", updatedFollowUp: recoveryDueAt };
+    return { ok: true, status: "NO_SHOW", updatedFollowUp: safeRecoveryDue };
   }
 
   if (input.status === "RESCHEDULED") {

@@ -666,11 +666,22 @@ export async function startLeadDiscoveryAction(
           durationMs: Date.now() - startedAtMs,
         };
 
+        const [currentRun] = await db
+          .select({ status: researchRuns.status, lastError: researchRuns.lastError })
+          .from(researchRuns)
+          .where(eq(researchRuns.id, runId))
+          .limit(1);
+
+        const finalRunStatus =
+          currentRun?.status === "FAILED" || Boolean(currentRun?.lastError)
+            ? "FAILED"
+            : "COMPLETED";
+
         await Promise.all([
           db
             .update(researchRuns)
             .set({
-              status: "COMPLETED",
+              status: finalRunStatus,
               counters: enrichedCounters as any,
               finishedAt: new Date(),
               updatedAt: new Date(),

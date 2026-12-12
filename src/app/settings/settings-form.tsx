@@ -25,12 +25,19 @@ import {
   Download,
   Sun,
   Moon,
+  Calendar,
+  Copy,
 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import {
   saveDialerConfigAction,
   pushLeadsToDialerAction,
 } from "@/app/caller/actions";
+import {
+  DEFAULT_CALENDLY_CONFIG,
+  normalizeCalendlyUrl,
+  type CalendlyConfig,
+} from "@/server/domain/calendly";
 import {
   ROLE_PRESETS,
   PERMISSION_DEFINITIONS,
@@ -65,6 +72,7 @@ export function SettingsForm({
   allMarkets,
   activeTenantName,
   initialDialerConfig = DEFAULT_DIALER_CONFIG,
+  initialCalendlyConfig = DEFAULT_CALENDLY_CONFIG,
 }: {
   initialSettings: Record<string, unknown>;
   requirements: ProviderRequirement[];
@@ -73,6 +81,7 @@ export function SettingsForm({
   allMarkets: MarketView[];
   activeTenantName: string;
   initialDialerConfig?: DialerConfig;
+  initialCalendlyConfig?: CalendlyConfig;
 }) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
@@ -160,6 +169,27 @@ export function SettingsForm({
   const [defaultSheetTarget, setDefaultSheetTarget] = useState(
     String(initialSettings.default_sheet_target ?? "")
   );
+
+  // Calendly integration state
+  const [calendlyEnabled, setCalendlyEnabled] = useState<boolean>(
+    initialCalendlyConfig.enabled ?? true
+  );
+  const [calendlyRealEstateUrl, setCalendlyRealEstateUrl] = useState<string>(
+    initialCalendlyConfig.realEstateUrl || DEFAULT_CALENDLY_CONFIG.realEstateUrl
+  );
+  const [calendlyProductMarketingUrl, setCalendlyProductMarketingUrl] = useState<string>(
+    initialCalendlyConfig.productMarketingUrl || ""
+  );
+  const [calendlyPat, setCalendlyPat] = useState<string>(
+    initialCalendlyConfig.personalAccessToken || ""
+  );
+  const [calendlyWebhookKey, setCalendlyWebhookKey] = useState<string>(
+    initialCalendlyConfig.webhookSigningKey || ""
+  );
+  const [calendlyAutoSave, setCalendlyAutoSave] = useState<boolean>(
+    initialCalendlyConfig.autoSaveOnSchedule ?? true
+  );
+  const [copiedCalendlyWebhook, setCopiedCalendlyWebhook] = useState(false);
 
   function showToast(msg: string) {
     setToastMessage(msg);
@@ -406,6 +436,24 @@ export function SettingsForm({
         return;
       }
       showToast(`Saved ${dialerPlatformName} integration settings.`);
+      router.refresh();
+    });
+  }
+
+  function handleSaveCalendlySettings(e: React.FormEvent) {
+    e.preventDefault();
+    startTransition(async () => {
+      const payload: CalendlyConfig = {
+        enabled: calendlyEnabled,
+        defaultUrl: normalizeCalendlyUrl(calendlyRealEstateUrl) || DEFAULT_CALENDLY_CONFIG.defaultUrl,
+        realEstateUrl: normalizeCalendlyUrl(calendlyRealEstateUrl),
+        productMarketingUrl: normalizeCalendlyUrl(calendlyProductMarketingUrl),
+        personalAccessToken: calendlyPat.trim(),
+        webhookSigningKey: calendlyWebhookKey.trim(),
+        autoSaveOnSchedule: calendlyAutoSave,
+      };
+      await updateSettingAction("calendly_config", payload);
+      showToast("Calendly integration & workflow booking links saved.");
       router.refresh();
     });
   }
@@ -1545,35 +1593,180 @@ export function SettingsForm({
 
       {/* TAB 5: CONNECTED APPS */}
       {activeTab === "apps" && (
-        <div className="rounded-xl border border-slate-800/80 bg-slate-900/40 p-5">
-          <h2 className="text-sm font-semibold text-white">Connected Services</h2>
-          <p className="mt-0.5 text-xs text-slate-400">
-            Status of external services connected to your workspace.
-          </p>
-
-          <div className="mt-4 divide-y divide-slate-800/70">
-            {requirements.map((item) => (
-              <div key={item.provider} className="flex items-center justify-between py-3.5">
-                <div>
-                  <div className="text-xs font-medium text-white">{item.provider}</div>
-                  <div className="mt-0.5 text-xs text-slate-400">{item.message}</div>
-                </div>
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
-                    item.configured
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                      : "border-slate-800 bg-slate-950 text-slate-400"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      item.configured ? "bg-emerald-400" : "bg-slate-500"
-                    }`}
-                  />
-                  {item.configured ? "Connected" : "Not Connected"}
-                </span>
+        <div className="space-y-5">
+          {/* Calendly Integration & Workflow Booking Links */}
+          <form
+            onSubmit={handleSaveCalendlySettings}
+            className="rounded-xl border border-emerald-500/25 bg-slate-900/50 p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-emerald-400" />
+                  <span>Calendly Integration &amp; Workflow Booking Links</span>
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Embeds Calendly scheduling directly inside Focus Cards &amp; CRM modals (no external tabs) with isolated URLs per workflow.
+                </p>
               </div>
-            ))}
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={calendlyEnabled}
+                  onChange={(e) => setCalendlyEnabled(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-950 text-emerald-500"
+                />
+                <span>Embedded Scheduler Active</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-medium text-emerald-300 mb-1">
+                  Cold Callers — Real Estate / HVAC Calendly Link
+                </label>
+                <input
+                  type="url"
+                  value={calendlyRealEstateUrl}
+                  onChange={(e) => setCalendlyRealEstateUrl(e.target.value)}
+                  placeholder="https://calendly.com/haider_shabbir/15min-walkthrough"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Used in Focus Cockpit &amp; Real Estate CRM (e.g., AI Call Handling Workflow).
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-violet-300 mb-1">
+                  Email Marketing — Product Marketing Calendly Link
+                </label>
+                <input
+                  type="url"
+                  value={calendlyProductMarketingUrl}
+                  onChange={(e) => setCalendlyProductMarketingUrl(e.target.value)}
+                  placeholder="https://calendly.com/your-handle/product-growth-demo"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-violet-400 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Isolated slot for AV / Maimona email demo bookings. Falls back to Cold Caller link only if left blank.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Calendly Personal Access Token (API Key)
+                </label>
+                <input
+                  type="password"
+                  value={calendlyPat}
+                  onChange={(e) => setCalendlyPat(e.target.value)}
+                  placeholder="Paste Calendly PAT (optional for webhook/API enrichment)"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none font-mono"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Stored securely in server settings; used by embedded bookings &amp; webhook event lookup.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Webhook Signing Key (Optional)
+                </label>
+                <input
+                  type="password"
+                  value={calendlyWebhookKey}
+                  onChange={(e) => setCalendlyWebhookKey(e.target.value)}
+                  placeholder="Calendly webhook signing secret"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none font-mono"
+                />
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                  <code className="text-[11px] text-sky-300 truncate">
+                    /api/calendly/webhook
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fullUrl =
+                        typeof window !== "undefined"
+                          ? `${window.location.origin}/api/calendly/webhook`
+                          : "/api/calendly/webhook";
+                      navigator.clipboard?.writeText(fullUrl);
+                      setCopiedCalendlyWebhook(true);
+                      setTimeout(() => setCopiedCalendlyWebhook(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer shrink-0"
+                  >
+                    {copiedCalendlyWebhook ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Endpoint</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-800/80">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={calendlyAutoSave}
+                  onChange={(e) => setCalendlyAutoSave(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-950 text-emerald-500"
+                />
+                <span>Automatically log Meeting Booked when Calendly completes inside modal</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={isPending}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{isPending ? "Saving..." : "Save Calendly Settings"}</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="rounded-xl border border-slate-800/80 bg-slate-900/40 p-5">
+            <h2 className="text-sm font-semibold text-white">Connected Services</h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Status of external services connected to your workspace.
+            </p>
+
+            <div className="mt-4 divide-y divide-slate-800/70">
+              {requirements.map((item) => (
+                <div key={item.provider} className="flex items-center justify-between py-3.5">
+                  <div>
+                    <div className="text-xs font-medium text-white">{item.provider}</div>
+                    <div className="mt-0.5 text-xs text-slate-400">{item.message}</div>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                      item.configured
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        : "border-slate-800 bg-slate-950 text-slate-400"
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        item.configured ? "bg-emerald-400" : "bg-slate-500"
+                      }`}
+                    />
+                    {item.configured ? "Connected" : "Not Connected"}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

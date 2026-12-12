@@ -681,6 +681,9 @@ export function CallerFocusCockpit({
       setFollowUpDate("");
       setFollowUpPresetUsed(null);
       setAutoCadenceReason(null);
+      if (btn.key === "MEETING_BOOKED" && onOpenMeetingModal) {
+        onOpenMeetingModal(activeLead);
+      }
       return;
     }
 
@@ -1569,6 +1572,17 @@ export function CallerFocusCockpit({
                       >
                         Load →
                       </button>
+                      {(item.status === "MEETING_BOOKED" ||
+                        itemDerived.key === "MEETING_BOOKED") &&
+                        onOpenMeetingModal && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenMeetingModal(item)}
+                            className="text-[10px] font-bold text-amber-300 px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer whitespace-nowrap"
+                          >
+                            Calendly / No-Show
+                          </button>
+                        )}
                       {(itemDerived.key !== "UNTOUCHED" || Boolean(targetFu)) &&
                         onResetLead && (
                           <button
@@ -1753,6 +1767,28 @@ export function CallerFocusCockpit({
               );
             })}
           </div>
+
+          {selectedOutcome === "MEETING_BOOKED" && onOpenMeetingModal && activeLead && (
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 flex flex-wrap items-center justify-between gap-2 animate-in fade-in duration-150">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+                  Embedded Calendly Scheduler Ready
+                </p>
+                <p className="text-[11px] text-emerald-300/80">
+                  Book directly inside this screen with prospect details pre-filled — no external tab needed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenMeetingModal(activeLead)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-3 py-1.5 text-xs transition cursor-pointer shrink-0"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Open Calendly Now
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -2183,8 +2219,8 @@ export function CallerFocusCockpit({
               </div>
             </div>
 
-            <div className="flex flex-col sm:items-end gap-1">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:items-end gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {cleanDialPhone ? (
                 <button
                   type="button"
@@ -2216,6 +2252,25 @@ export function CallerFocusCockpit({
                   </button>
                 )
               )}
+                {onOpenMeetingModal && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenMeetingModal(activeLead)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                      activeLead.status === "MEETING_BOOKED"
+                        ? "border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                        : "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                    }`}
+                    title="Open embedded Calendly booking & meeting attendance tracker"
+                  >
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>
+                      {activeLead.status === "MEETING_BOOKED"
+                        ? "Manage / Track Meeting"
+                        : "Book Calendly Meeting"}
+                    </span>
+                  </button>
+                )}
               </div>
               <span className="text-[10px] text-zinc-500">
                 Press{" "}
@@ -2454,6 +2509,28 @@ export function CallerFocusCockpit({
               );
             })}
           </div>
+
+          {selectedOutcome === "MEETING_BOOKED" && onOpenMeetingModal && activeLead && (
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 flex flex-wrap items-center justify-between gap-2 animate-in fade-in duration-150">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+                  Embedded Calendly Scheduler Ready
+                </p>
+                <p className="text-[11px] text-emerald-300/80">
+                  Book directly inside this screen with prospect details pre-filled — no external tab needed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenMeetingModal(activeLead)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-3 py-1.5 text-xs transition cursor-pointer shrink-0"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Open Calendly Now
+              </button>
+            </div>
+          )}
 
           {/* 1-TAP SMART NOTE CHIPS */}
           {selectedOutcome && quickChips.length > 0 && (

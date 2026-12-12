@@ -283,6 +283,7 @@ function AppShellInner({
   };
 
   const handleSwitchNiche = (marketId: string) => {
+    if (!marketId || marketId === activeMarket?.id || isPending) return;
     setSidebarNicheOpen(false);
     setHeaderNicheOpen(false);
     startTransition(async () => {

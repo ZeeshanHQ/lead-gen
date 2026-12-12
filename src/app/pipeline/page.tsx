@@ -35,7 +35,7 @@ export default async function PipelinePage({
   // High-performance lean queries for Pipeline & Funnel:
   // Directly loads targeted fields needed for Pipeline and Funnel Analytics without
   // running multi-table joins or duplicate queue calculations.
-  const [deals, companyRows, scoresRows, rawAuditLogs] = await Promise.all([
+  const [deals, companyRows, scoresRows] = await Promise.all([
     db
       .select()
       .from(companies)
@@ -70,28 +70,72 @@ export default async function PipelinePage({
       })
       .from(leadScores)
       .where(eq(leadScores.status, "CURRENT")),
-    db
-      .select({
-        id: auditLogs.id,
-        actor: auditLogs.actor,
-        companyId: auditLogs.companyId,
-        details: auditLogs.details,
-        createdAt: auditLogs.createdAt,
-      })
-      .from(auditLogs)
-      .where(eq(auditLogs.action, "caller.call_logged"))
-      .orderBy(desc(auditLogs.createdAt))
-      .limit(1500),
   ]);
 
   const companyIds = deals.map((c) => c.id);
-  const allContacts =
+  const marketCompanyIds = Array.from(
+    new Set([
+      ...companyIds,
+      ...companyRows.map((c) => c.id),
+    ])
+  );
+
+  const [allContacts, rawAuditRows] = await Promise.all([
     companyIds.length > 0
-      ? await db
+      ? db
           .select()
           .from(contacts)
           .where(inArray(contacts.companyId, companyIds))
-      : [];
+      : Promise.resolve([]),
+    marketCompanyIds.length > 0
+      ? db
+          .select({
+            id: auditLogs.id,
+            action: auditLogs.action,
+            actor: auditLogs.actor,
+            companyId: auditLogs.companyId,
+            details: auditLogs.details,
+            createdAt: auditLogs.createdAt,
+          })
+          .from(auditLogs)
+          .where(
+            and(
+              inArray(auditLogs.action, [
+                "caller.call_logged",
+                "MEETING_BOOKED_STRUCTURED",
+              ]),
+              inArray(auditLogs.companyId, marketCompanyIds)
+            )
+          )
+          .orderBy(desc(auditLogs.createdAt))
+      : Promise.resolve([]),
+  ]);
+
+  // Flatten audit_logs JSONB details into { callOutcome, notes } for lifetime Funnel Analytics
+  const callEvents = rawAuditRows
+    .map((row) => {
+      const details = (row.details ?? {}) as Record<string, unknown>;
+      let callOutcome =
+        typeof details.callOutcome === "string" ? details.callOutcome : undefined;
+      let notes = typeof details.notes === "string" ? details.notes : "";
+      if (row.action === "MEETING_BOOKED_STRUCTURED" && !callOutcome) {
+        callOutcome = "MEETING_BOOKED";
+        notes =
+          notes ||
+          (typeof details.title === "string"
+            ? `Meeting Booked: ${details.title}`
+            : "Meeting Booked");
+      }
+      return {
+        id: row.id,
+        actor: row.actor,
+        companyId: row.companyId,
+        callOutcome,
+        notes,
+        createdAt: row.createdAt,
+      };
+    })
+    .filter((evt) => Boolean(evt.callOutcome));
 
   const scoreMap = new Map<string, number | null>();
   for (const s of scoresRows) {
@@ -144,7 +188,7 @@ export default async function PipelinePage({
       activeMember={activeMember}
       leads={leadsToUse}
       teamCallers={allMembers}
-      callEvents={rawAuditLogs}
+      callEvents={callEvents}
       marketName={market.name}
       tenantName={tenant.name}
       initialTab={initialTab}

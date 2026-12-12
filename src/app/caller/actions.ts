@@ -7,6 +7,13 @@ import { getSetting, setSetting, getActor } from "@/server/repo/settings";
 import { getActiveTeamMember } from "@/server/repo/team";
 import { DEFAULT_DIALER_CONFIG, type DialerConfig } from "@/server/domain/dialer";
 import {
+  DEFAULT_CALENDLY_CONFIG,
+  fetchCalendlyEventDetails,
+  type CalendlyConfig,
+} from "@/server/domain/calendly";
+import { companies, meetings } from "@/server/db/schema";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import {
   DEFAULT_CALLER_SHIFT_CONFIG,
   DEFAULT_CALLER_SHIFT_RULE,
   resolveCallerShiftRule,
@@ -788,10 +795,195 @@ export async function updateMeetingOutcomeAction(input: {
 export async function getCompanyMeetingsAction(companyId: string) {
   try {
     const db = await getDb();
-    const meetings = await getMeetingsForCompany(db, companyId);
-    return { success: true, meetings };
+    const rows = await getMeetingsForCompany(db, companyId);
+    return { success: true, meetings: rows };
   } catch (err: any) {
     return { success: false, meetings: [], error: err.message };
+  }
+}
+
+export async function getCalendlyConfigServer(): Promise<CalendlyConfig> {
+  const db = await getDb();
+  const saved = await getSetting<Partial<CalendlyConfig>>(db, "calendly_config");
+  return {
+    ...DEFAULT_CALENDLY_CONFIG,
+    ...(saved || {}),
+  };
+}
+
+export async function bookCalendlyScheduledMeetingAction(input: {
+  companyId: string;
+  calendlyEventUri?: string | null;
+  calendlyInviteeUri?: string | null;
+  fallbackMeetingAt?: string | null;
+  fallbackMeetingUrl: string;
+  attendeeName?: string | null;
+  attendeeEmail?: string | null;
+  bookedBy?: string | null;
+  prepNotes?: string | null;
+  sendConfirmationEmail?: boolean;
+}) {
+  try {
+    const db = await getDb();
+    const actor = await resolveCallerActor(db, input.bookedBy);
+    const cfg = await getCalendlyConfigServer();
+
+    const details = await fetchCalendlyEventDetails(
+      cfg.personalAccessToken,
+      input.calendlyEventUri,
+      input.calendlyInviteeUri
+    );
+
+    const resolvedDate =
+      details.startTimeIso ||
+      input.fallbackMeetingAt ||
+      new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const resolvedUrl =
+      details.joinUrl ||
+      input.calendlyEventUri ||
+      input.fallbackMeetingUrl;
+
+    const result = await bookDiscoveryMeeting(db, {
+      companyId: input.companyId,
+      meetingAt: resolvedDate,
+      platform: "CALENDLY",
+      meetingUrl: resolvedUrl,
+      attendeeName: details.inviteeName || input.attendeeName || null,
+      attendeeEmail: details.inviteeEmail || input.attendeeEmail || null,
+      bookedBy: actor,
+      prepNotes: input.prepNotes || null,
+      sendConfirmationEmail: input.sendConfirmationEmail,
+    });
+
+    revalidateCrmAndAnalytics(input.companyId);
+    revalidatePath("/admin/monitor");
+
+    return {
+      success: true,
+      meetingId: result.meetingId,
+      meetingAt: result.meetingAt.toISOString(),
+      followUpDate: result.followUpDate,
+      updatedNotes: result.updatedNotes,
+      confirmationEmailSent: result.confirmationEmailSent,
+      resolvedUrl,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err.message || "Failed to record Calendly booking",
+    };
+  }
+}
+
+/**
+ * Handles No-Show recovery for both structured meetings rows AND legacy leads marked MEETING_BOOKED
+ * without a meeting record, pushing them back into active Follow-Up / Nurture so no lead is lost.
+ */
+export async function markLeadNoShowRecoveryAction(input: {
+  companyId: string;
+  meetingId?: string | null;
+  followUpAt?: string | null;
+  notes?: string | null;
+  actor?: string | null;
+}) {
+  try {
+    const db = await getDb();
+    const actor = await resolveCallerActor(db, input.actor);
+    const existingMeetings = input.meetingId
+      ? [{ id: input.meetingId }]
+      : await db
+          .select({ id: meetings.id })
+          .from(meetings)
+          .where(
+            and(
+              eq(meetings.companyId, input.companyId),
+              inArray(meetings.status, ["SCHEDULED", "RESCHEDULED"])
+            )
+          )
+          .orderBy(desc(meetings.meetingAt))
+          .limit(1);
+
+    if (existingMeetings.length > 0 && existingMeetings[0]?.id) {
+      const res = await updateMeetingOutcome(db, {
+        meetingId: existingMeetings[0].id,
+        status: "NO_SHOW",
+        outcomeNotes: input.notes || null,
+        actor,
+        newMeetingAt: input.followUpAt || null,
+      });
+      revalidateCrmAndAnalytics(input.companyId);
+      revalidatePath("/admin/monitor");
+      return {
+        success: true,
+        status: "NURTURE",
+        updatedFollowUp: res.updatedFollowUp?.toISOString() || null,
+      };
+    }
+
+    // Legacy fallback: lead had MEETING_BOOKED via call outcome without a meetings table row
+    const recoveryDate = input.followUpAt
+      ? new Date(input.followUpAt)
+      : new Date(Date.now() + 4 * 60 * 60 * 1000);
+    const safeRecovery = isNaN(recoveryDate.getTime())
+      ? new Date(Date.now() + 4 * 60 * 60 * 1000)
+      : recoveryDate;
+
+    const { formatFollowUpPkt, CALLER_TIMEZONE } = await import("@/server/domain/call-time");
+    const { prependLogEntry } = await import("@/server/repo/caller");
+    const [co] = await db
+      .select({ id: companies.id, notes: companies.notes })
+      .from(companies)
+      .where(eq(companies.id, input.companyId))
+      .limit(1);
+    if (!co) throw new Error("Lead not found");
+
+    const now = new Date();
+    const timeStr = now.toLocaleString("en-US", {
+      timeZone: CALLER_TIMEZONE,
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const fuTag = formatFollowUpPkt(safeRecovery.getTime());
+    const logLine = `[${timeStr} • ${actor} (Meeting No-Show)]: Prospect did not show up for meeting. Moved back to follow-up queue (${fuTag}).${
+      input.notes?.trim() ? ` • Notes: ${input.notes.trim()}` : ""
+    }`;
+    const updatedNotes = prependLogEntry(co.notes, logLine, fuTag);
+
+    await db
+      .update(companies)
+      .set({
+        status: "NURTURE",
+        nextFollowUpAt: safeRecovery,
+        notes: updatedNotes,
+        updatedAt: now,
+      })
+      .where(eq(companies.id, input.companyId));
+
+    await audit(db, {
+      actor,
+      action: "MEETING_NO_SHOW_RECORDED",
+      entityType: "company",
+      entityId: input.companyId,
+      companyId: input.companyId,
+      details: { recoveryDueAt: fuTag, notes: input.notes || null, legacyRecovery: true },
+    });
+
+    revalidateCrmAndAnalytics(input.companyId);
+    revalidatePath("/admin/monitor");
+
+    return {
+      success: true,
+      status: "NURTURE",
+      updatedFollowUp: fuTag,
+      updatedNotes,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err.message || "Failed to log no-show recovery",
+    };
   }
 }
 

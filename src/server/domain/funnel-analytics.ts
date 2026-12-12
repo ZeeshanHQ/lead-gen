@@ -198,23 +198,21 @@ export function buildCallEvents(
           });
         }
       }
-      if (!hasDerivedMatch && derived.key !== "UNTOUCHED" && derived.def.depth > noteLogs[0]!.outcome.length * 0) {
-        const maxLoggedDepth = Math.max(...noteLogs.map((n) => CALL_STATUS_DEFS[n.outcome].depth));
-        if (derived.def.depth > maxLoggedDepth) {
-          const assignedMember = lead.assignedMemberId
-            ? members.find((m) => m.id === lead.assignedMemberId)
-            : undefined;
-          const fallbackTs = lead.updatedAtMs ?? nowMs;
-          events.push({
-            id: `${lead.id}#derived-upgrade`,
-            companyId: lead.id,
-            actor: assignedMember?.name || "Caller",
-            memberId: lead.assignedMemberId,
-            outcome: derived.key,
-            atMs: Number.isFinite(fallbackTs) ? fallbackTs : nowMs,
-            source: "note",
-          });
-        }
+      const maxLoggedDepth = Math.max(...noteLogs.map((n) => CALL_STATUS_DEFS[n.outcome].depth));
+      if (!hasDerivedMatch && derived.key !== "UNTOUCHED" && derived.def.depth > maxLoggedDepth) {
+        const assignedMember = lead.assignedMemberId
+          ? members.find((m) => m.id === lead.assignedMemberId)
+          : undefined;
+        const fallbackTs = lead.updatedAtMs ?? nowMs;
+        events.push({
+          id: `${lead.id}#derived-upgrade`,
+          companyId: lead.id,
+          actor: assignedMember?.name || "Caller",
+          memberId: lead.assignedMemberId,
+          outcome: derived.key,
+          atMs: Number.isFinite(fallbackTs) ? fallbackTs : nowMs,
+          source: "note",
+        });
       }
       continue;
     }
@@ -702,7 +700,10 @@ export function computeFunnel(
   // ---- dial level ---------------------------------------------------------
   const outcomeCounts = emptyOutcomeCounts();
   for (const e of scopedEvents) outcomeCounts[e.outcome]++;
-  const dialsTotal = scopedEvents.length;
+  if (timeframe === "ALL" && meetingLeads > outcomeCounts.MEETING_BOOKED) {
+    outcomeCounts.MEETING_BOOKED = meetingLeads;
+  }
+  const dialsTotal = (Object.values(outcomeCounts) as number[]).reduce((sum, n) => sum + n, 0);
   const human =
     outcomeCounts.GATEKEEPER_BLOCKED +
     outcomeCounts.CONNECTED +

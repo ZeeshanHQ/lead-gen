@@ -7,6 +7,10 @@ import { getActiveTeamMember } from "@/server/repo/team";
 import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { getSetting } from "@/server/repo/settings";
 import { DEFAULT_DIALER_CONFIG, type DialerConfig } from "@/server/domain/dialer";
+import {
+  DEFAULT_CALENDLY_CONFIG,
+  type CalendlyConfig,
+} from "@/server/domain/calendly";
 import { DEFAULT_CALLER_SHIFT_CONFIG, type CallerShiftConfig } from "@/server/domain/focus-queue";
 import { CallerClient } from "./caller-client";
 
@@ -18,12 +22,13 @@ export default async function CallerQueuePage({
   searchParams?: Promise<{ caller?: string; status?: string; tz?: string; window?: string }>;
 }) {
   const db = await getDb();
-  const [resolvedParams, { market, allMarkets, rule }, { activeMember, allMembers }, savedDialer, savedShiftConfig] =
+  const [resolvedParams, { market, allMarkets, rule }, { activeMember, allMembers }, savedDialer, savedCalendly, savedShiftConfig] =
     await Promise.all([
       searchParams ? searchParams : Promise.resolve({} as { caller?: string; status?: string; tz?: string; window?: string }),
       getActiveContext(db),
       getActiveTeamMember(db),
       getSetting<Partial<DialerConfig>>(db, "dialer_config"),
+      getSetting<Partial<CalendlyConfig>>(db, "calendly_config"),
       getSetting<Partial<CallerShiftConfig>>(db, "caller_shift_config"),
     ]);
 
@@ -37,6 +42,11 @@ export default async function CallerQueuePage({
   const dialerConfig: DialerConfig = {
     ...DEFAULT_DIALER_CONFIG,
     ...(savedDialer || {}),
+  };
+
+  const calendlyConfig: CalendlyConfig = {
+    ...DEFAULT_CALENDLY_CONFIG,
+    ...(savedCalendly || {}),
   };
 
   const initialShiftConfig: CallerShiftConfig = {
@@ -147,6 +157,7 @@ export default async function CallerQueuePage({
       nicheCategory={effectiveMarket.category}
       initialCustomColumns={customColumns}
       dialerConfig={dialerConfig}
+      calendlyConfig={calendlyConfig}
       initialShiftConfig={initialShiftConfig}
       activeActorName={activeMember.name}
       marketId={effectiveMarket.id}

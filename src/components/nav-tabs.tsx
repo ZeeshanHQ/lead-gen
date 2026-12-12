@@ -92,7 +92,7 @@ export function NavTabs({ reviewCount = 0, approvedCount = 0, callerCount = 0 }:
             <div className="flex items-center gap-2 px-3 py-1 rounded-md bg-slate-900 border border-slate-800">
               <Building2 className="w-3.5 h-3.5 text-cyan-400" />
               <span className="text-slate-400">Market:</span>
-              <span className="font-semibold text-slate-200">US Residential HVAC Contractors</span>
+              <span className="font-semibold text-slate-200">Active Workspace Niche</span>
             </div>
             <div className="hidden sm:flex items-center gap-2 text-slate-400">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>

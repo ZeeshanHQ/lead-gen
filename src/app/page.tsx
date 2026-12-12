@@ -55,11 +55,8 @@ export default async function OverviewPage() {
     (m) => m.role !== "OWNER" && m.status !== "SUSPENDED"
   );
 
-  // Align workspace-wide POST_APPROVAL pool with /caller and /analytics
-  const rowsToConsider =
-    allWorkspaceApprovedRows.length > 0
-      ? allWorkspaceApprovedRows
-      : approvedRows;
+  // Strictly scope overview KPIs to active workspace market so niches never cross-contaminate
+  const rowsToConsider = approvedRows;
 
   // Filter approved rows by member assignment if not Owner/Manager
   const qualifiedRows = rowsToConsider.filter((l) => {

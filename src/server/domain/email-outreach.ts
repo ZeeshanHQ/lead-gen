@@ -140,6 +140,9 @@ export function deriveEmailStage(lead: {
 }): { key: EmailStageKey; def: EmailStageDef; attempts: number } {
   const call = deriveCallStatus(lead);
   let key: EmailStageKey;
+  if (lead.status === "NURTURE" && lead.notes && /\(Meeting No-Show\)/i.test(lead.notes)) {
+    key = "REPLIED";
+  } else {
   switch (call.key) {
     case "MEETING_BOOKED":
       key = "DEMO_BOOKED";
@@ -165,6 +168,7 @@ export function deriveEmailStage(lead: {
       break;
     default:
       key = getLeadEmailStatus(lead) === "SENT" ? "EMAILED" : "NEW";
+  }
   }
   const attempts = key === "NEW" ? 0 : call.attempts;
   return { key, def: EMAIL_STAGE_DEFS[key], attempts };

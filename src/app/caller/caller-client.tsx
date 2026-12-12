@@ -76,6 +76,10 @@ import {
   DEFAULT_DIALER_CONFIG,
   type DialerConfig,
 } from "@/server/domain/dialer";
+import {
+  DEFAULT_CALENDLY_CONFIG,
+  type CalendlyConfig,
+} from "@/server/domain/calendly";
 import { LeadImportModal } from "@/components/lead-import-modal";
 import { ActiveQualityGateCard } from "@/components/active-quality-gate-card";
 import { ProductMarketingCrm } from "@/components/product-marketing-crm";
@@ -123,6 +127,7 @@ interface CallerClientProps {
   marketId?: string;
   verticalMarkets?: Array<{ id: string; key: string; name: string; count: number }>;
   dialerConfig?: DialerConfig;
+  calendlyConfig?: CalendlyConfig;
   initialShiftConfig?: Partial<CallerShiftConfig>;
   activeActorName?: string;
   activeMember?: TeamMember;
@@ -221,6 +226,7 @@ export function CallerClient({
   marketId,
   verticalMarkets = [],
   dialerConfig = DEFAULT_DIALER_CONFIG,
+  calendlyConfig = DEFAULT_CALENDLY_CONFIG,
   initialShiftConfig,
   activeActorName = "Sales Caller",
   activeMember,
@@ -246,6 +252,7 @@ export function CallerClient({
   const [expandedScriptId, setExpandedScriptId] = useState<string | null>(null);
   const [expandedNotesIds, setExpandedNotesIds] = useState<Record<string, boolean>>({});
   const [expandAllNotes, setExpandAllNotes] = useState(false);
+  const [switchingMarketId, setSwitchingMarketId] = useState<string | null>(null);
 
   const toggleNotesExpanded = (companyId: string) => {
     setExpandedNotesIds((prev) => ({
@@ -939,16 +946,18 @@ export function CallerClient({
     meetingId: string;
     followUpDate: string;
     updatedNotes: string;
+    nextStatus?: string;
   }) => {
     if (!meetingModalLead) return;
     const targetId = meetingModalLead.companyId;
     const targetName = meetingModalLead.name;
+    const nextStatus = (result.nextStatus || "MEETING_BOOKED") as CallerLeadView["status"];
     setQueue((prev) =>
       prev.map((lead) => {
         if (lead.companyId !== targetId) return lead;
         return {
           ...lead,
-          status: "MEETING_BOOKED",
+          status: nextStatus,
           nextFollowUp: result.followUpDate,
           nextFollowUpAt: result.followUpDate ? new Date(result.followUpDate) : null,
           notes: result.updatedNotes,
@@ -957,6 +966,31 @@ export function CallerClient({
     );
     setMeetingModalLead(null);
     showToast(`Discovery meeting booked for ${targetName}! Follow-up scheduled for ${result.followUpDate}.`);
+  };
+
+  const handleNoShowRecovered = (result: {
+    companyId: string;
+    nextStatus: string;
+    updatedFollowUp: string | null;
+    updatedNotes?: string;
+  }) => {
+    setQueue((prev) =>
+      prev.map((lead) => {
+        if (lead.companyId !== result.companyId) return lead;
+        return {
+          ...lead,
+          status: result.nextStatus as CallerLeadView["status"],
+          nextFollowUp: result.updatedFollowUp,
+          nextFollowUpAt: result.updatedFollowUp ? new Date(result.updatedFollowUp) : null,
+          notes: result.updatedNotes ?? lead.notes,
+        };
+      })
+    );
+    showToast(
+      result.nextStatus === "NURTURE"
+        ? "No-Show logged — lead moved back into active Follow-Up queue."
+        : "Meeting status updated in CRM."
+    );
   };
 
   // Open Full Edit Lead Modal
@@ -1667,8 +1701,14 @@ export function CallerClient({
             marketId={marketId}
             verticalMarkets={verticalMarkets}
             onSwitchMarket={async (mId) => {
-              await switchMarketAction(mId);
-              router.refresh();
+              if (switchingMarketId) return;
+              setSwitchingMarketId(mId);
+              try {
+                await switchMarketAction(mId);
+                router.refresh();
+              } finally {
+                setSwitchingMarketId(null);
+              }
             }}
             activeMember={activeMember}
             activeActorName={activeActorName}
@@ -1719,17 +1759,23 @@ export function CallerClient({
                         key={vm.id}
                         type="button"
                         onClick={async () => {
-                          if (isActiveVm) return;
-                          await switchMarketAction(vm.id);
-                          router.refresh();
+                          if (isActiveVm || switchingMarketId) return;
+                          setSwitchingMarketId(vm.id);
+                          try {
+                            await switchMarketAction(vm.id);
+                            router.refresh();
+                          } finally {
+                            setSwitchingMarketId(null);
+                          }
                         }}
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                        disabled={Boolean(switchingMarketId)}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 ${
                           isActiveVm
                             ? "bg-white text-black shadow-sm"
                             : "text-zinc-400 hover:text-white"
                         }`}
                       >
-                        {vm.name}
+                        {switchingMarketId === vm.id ? "Switching..." : vm.name}
                       </button>
                     );
                   })}
@@ -4223,7 +4269,12 @@ export function CallerClient({
           onClose={() => setMeetingModalLead(null)}
           lead={meetingModalLead}
           actorName={actor.trim() || activeActorName || "Sales Caller"}
+          isEmailOutreach={isEmailOutreachMode}
+          nicheKey={nicheCategory || nicheName}
+          nicheName={nicheName}
+          calendlyConfig={calendlyConfig}
           onMeetingBooked={handleMeetingBooked}
+          onNoShowRecovered={handleNoShowRecovered}
         />
       )}
 
