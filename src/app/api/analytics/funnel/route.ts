@@ -7,9 +7,11 @@ import { getActiveTeamMember } from "@/server/repo/team";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 import {
   buildCallEvents,
+  computeEmailFunnel,
   computeFunnel,
   type AuditCallInput,
   type FunnelLead,
+  type FunnelMeetingInput,
   type FunnelMember,
   type Timeframe,
 } from "@/server/domain/funnel-analytics";
@@ -59,6 +61,8 @@ export async function GET(request: Request) {
         .where(eq(leadScores.status, "CURRENT")),
     ]);
 
+    const isEmailMarket =
+      ctx.market.key === "product_marketing" || ctx.market.category === "product_marketing";
     const companyIds = companyRows.map((c) => c.id);
     const [rawAuditRows, meetingRows] =
       companyIds.length > 0
@@ -75,10 +79,16 @@ export async function GET(request: Request) {
               .from(auditLogs)
               .where(
                 and(
-                  inArray(auditLogs.action, [
-                    "caller.call_logged",
-                    "MEETING_BOOKED_STRUCTURED",
-                  ]),
+                  inArray(
+                    auditLogs.action,
+                    isEmailMarket
+                      ? [
+                          "caller.call_logged",
+                          "MEETING_BOOKED_STRUCTURED",
+                          "PROSPECT_EMAIL_SENT",
+                        ]
+                      : ["caller.call_logged", "MEETING_BOOKED_STRUCTURED"]
+                  ),
                   inArray(auditLogs.companyId, companyIds)
                 )
               )
@@ -86,6 +96,7 @@ export async function GET(request: Request) {
             db
               .select({
                 id: meetings.id,
+                companyId: meetings.companyId,
                 status: meetings.status,
                 meetingAt: meetings.meetingAt,
                 platform: meetings.platform,
@@ -129,6 +140,13 @@ export async function GET(request: Request) {
             (typeof details.title === "string"
               ? `Meeting Booked: ${details.title}`
               : "Meeting Booked");
+        } else if (row.action === "PROSPECT_EMAIL_SENT" && !callOutcome) {
+          callOutcome = "CALL_COMPLETED";
+          notes =
+            notes ||
+            (typeof details.subject === "string"
+              ? `Email Sent: ${details.subject}`
+              : "Email Sent");
         }
         return {
           id: row.id,
@@ -150,11 +168,33 @@ export async function GET(request: Request) {
 
     const nowMs = Date.now();
     const events = buildCallEvents(funnelLeads, auditInputs, funnelMembers, nowMs);
-    const funnel = computeFunnel(funnelLeads, events, funnelMembers, {
-      scope,
-      timeframe,
-      nowMs,
-    });
+    const structuredMeetings: FunnelMeetingInput[] = meetingRows.map((m) => ({
+      id: m.id,
+      companyId: m.companyId,
+      status: m.status,
+      meetingAtMs: m.meetingAt ? new Date(m.meetingAt).getTime() : 0,
+      platform: m.platform,
+    }));
+    const funnel = computeFunnel(
+      funnelLeads,
+      events,
+      funnelMembers,
+      {
+        scope,
+        timeframe,
+        nowMs,
+      },
+      structuredMeetings
+    );
+    const emailFunnel = isEmailMarket
+      ? computeEmailFunnel(
+          funnelLeads,
+          events,
+          funnelMembers,
+          { scope, timeframe, nowMs },
+          structuredMeetings
+        )
+      : null;
 
     const meetingAttendance = {
       total: meetingRows.length,
@@ -167,9 +207,11 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       ok: true,
+      channel: isEmailMarket ? "email" : "calling",
       market: { id: marketId, name: ctx.market.name, key: ctx.market.key },
       auditEventsLoaded: auditInputs.length,
       funnel,
+      emailFunnel,
       meetingAttendance,
     });
   } catch (err) {

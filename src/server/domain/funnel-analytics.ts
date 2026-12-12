@@ -35,6 +35,11 @@ import {
   type UsTimezoneGroup,
 } from "./call-time";
 import type { DealStage } from "../db/schema";
+import {
+  deriveEmailStage,
+  EMAIL_STAGE_DEFS,
+  type EmailStageKey,
+} from "./email-outreach";
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -62,6 +67,81 @@ export interface FunnelMember {
   name: string;
   email: string;
   title: string;
+}
+
+export interface FunnelMeetingInput {
+  id: string;
+  companyId: string;
+  status: string;
+  meetingAtMs: number;
+  platform?: string | null;
+}
+
+export interface EmailRepRow {
+  id: string;
+  name: string;
+  title: string;
+  assignedLeads: number;
+  untouchedLeft: number;
+  emailedLeads: number;
+  repliedLeads: number;
+  interestedLeads: number;
+  overdueFollowUps: number;
+  emailsLogged: number;
+  activeDemosBooked: number;
+  replyRate: number;
+}
+
+export interface EmailFunnelResult {
+  pool: number;
+  totalPool: number;
+  stageCounts: Record<EmailStageKey, number>;
+  stages: Array<{
+    id: string;
+    label: string;
+    description: string;
+    count: number;
+    pctOfPool: number;
+    stepPct: number;
+    hex: string;
+  }>;
+  activity: {
+    totalLogged: number;
+    emailedLeads: number;
+    untouchedLeads: number;
+    repliedLeads: number;
+    interestedLeads: number;
+    activeDemosBooked: number;
+    historicalDemoEvents: number;
+    bouncedLeads: number;
+    declinedLeads: number;
+    replyRate: number;
+    interestRate: number;
+    demoRate: number;
+  };
+  followUps: {
+    scheduled: number;
+    overdue: number;
+  };
+  meetings: {
+    activeBooked: number;
+    scheduledPending: number;
+    attended: number;
+    noShow: number;
+    cancelled: number;
+    showRate: number | null;
+  };
+  reps: EmailRepRow[];
+  daily: Array<{
+    dayKey: string;
+    dayLabel: string;
+    logged: number;
+    replied: number;
+    demos: number;
+  }>;
+  dealStageCounts: Record<DealStage, number>;
+  activeDealCount: number;
+  totalDealValueUsd: number;
 }
 
 /** A call recorded in the audit log (authoritative timestamp). */
@@ -335,7 +415,10 @@ export interface CallerRow {
   dials: number;
   human: number;
   owner: number;
+  /** Historical MEETING_BOOKED call events in the selected period. */
   meetings: number;
+  /** Active CRM leads assigned to this caller whose current status is MEETING_BOOKED. */
+  activeMeetings: number;
   noAnswer: number;
   gatekeeper: number;
   notInterested: number;
@@ -380,7 +463,10 @@ export interface FunnelResult {
     total: number;
     human: number;
     owner: number;
+    /** Active CRM leads currently at MEETING_BOOKED (matches CRM & Kanban). */
     meetings: number;
+    /** Historical count of MEETING_BOOKED dial events logged in timeframe. */
+    historicalMeetingEvents: number;
     pickRate: number;
     ownerRate: number;
     closeRate: number;
@@ -388,9 +474,12 @@ export interface FunnelResult {
     dialsPerMeeting: number;
     avgAttempts: number;
     dialedLeads: number;
-    meetingShowRate: number;
+    /** Null when zero meetings have been marked Held/Attended or No-Show yet (never fake 100%). */
+    meetingShowRate: number | null;
     meetingsAttended: number;
     meetingsNoShow: number;
+    meetingsScheduledPending: number;
+    meetingsCancelled: number;
   };
   followUps: {
     scheduled: number;
@@ -484,7 +573,8 @@ export function computeFunnel(
   allLeads: FunnelLead[],
   events: CallEvent[],
   members: FunnelMember[],
-  filters: FunnelFilters
+  filters: FunnelFilters,
+  structuredMeetings: FunnelMeetingInput[] = []
 ): FunnelResult {
   const { scope, timeframe, nowMs, customDays } = filters;
   const range = timeframeRange(timeframe, nowMs, customDays);
@@ -512,24 +602,42 @@ export function computeFunnel(
   const leadById = new Map(allLeads.map((l) => [l.id, l]));
 
   // ---- lead level ---------------------------------------------------------
+  // Keep lead-level funnel stages strictly synchronized with authoritative current CRM state
+  // so that leads downgraded/reset out of MEETING_BOOKED never inflate active booked counts.
   const perLead = new Map<
     string,
-    { depth: FunnelDepth; attempts: number; last: CallOutcomeKey | null }
+    { depth: FunnelDepth; attempts: number; last: CallStatusKey | null }
   >();
   for (const e of scopedEvents) {
     const cur = perLead.get(e.companyId) ?? { depth: 0 as FunnelDepth, attempts: 0, last: null };
     const d = CALL_STATUS_DEFS[e.outcome].depth;
     cur.depth = Math.max(cur.depth, d) as FunnelDepth;
     cur.attempts += 1;
-    cur.last = e.outcome; // events are sorted ascending, so the last write is the newest
+    cur.last = e.outcome;
     perLead.set(e.companyId, cur);
   }
   for (const l of poolLeads) {
     const derived = deriveCallStatus(l);
     const floor = derived.def.depth;
-    if (floor === 0) continue;
     const cur = perLead.get(l.id) ?? { depth: 0 as FunnelDepth, attempts: 0, last: null };
-    if (floor > cur.depth) cur.depth = floor;
+    if (timeframe === "ALL") {
+      // Exact 1:1 CRM status reconciliation
+      cur.depth = floor;
+      cur.last = derived.key;
+    } else {
+      if (floor === 0) {
+        cur.depth = 0 as FunnelDepth;
+        cur.last = "UNTOUCHED";
+      } else {
+        // Never report a lead as currently Meeting Booked if CRM status moved back below depth 4
+        if (cur.depth === 4 && floor < 4) {
+          cur.depth = floor;
+        } else if (floor > cur.depth) {
+          cur.depth = floor;
+        }
+        cur.last = cur.last || derived.key;
+      }
+    }
     perLead.set(l.id, cur);
   }
 
@@ -700,18 +808,22 @@ export function computeFunnel(
   // ---- dial level ---------------------------------------------------------
   const outcomeCounts = emptyOutcomeCounts();
   for (const e of scopedEvents) outcomeCounts[e.outcome]++;
-  if (timeframe === "ALL" && meetingLeads > outcomeCounts.MEETING_BOOKED) {
-    outcomeCounts.MEETING_BOOKED = meetingLeads;
-  }
   const dialsTotal = (Object.values(outcomeCounts) as number[]).reduce((sum, n) => sum + n, 0);
   const human =
     outcomeCounts.GATEKEEPER_BLOCKED +
     outcomeCounts.CONNECTED +
+    outcomeCounts.EMAIL_REQUESTED +
     outcomeCounts.NOT_INTERESTED +
     outcomeCounts.MEETING_BOOKED;
   const ownerConv =
-    outcomeCounts.CONNECTED + outcomeCounts.NOT_INTERESTED + outcomeCounts.MEETING_BOOKED;
-  const meetings = outcomeCounts.MEETING_BOOKED;
+    outcomeCounts.CONNECTED +
+    outcomeCounts.EMAIL_REQUESTED +
+    outcomeCounts.NOT_INTERESTED +
+    outcomeCounts.MEETING_BOOKED;
+  const historicalMeetingEvents = outcomeCounts.MEETING_BOOKED;
+  // Report active CRM booked meetings (`meetingLeads`) as primary `meetings` metric so it
+  // matches CRM and Kanban 100%, while exposing `historicalMeetingEvents` separately.
+  const meetings = meetingLeads;
 
   // ---- current status snapshot (same function the CRM uses) ---------------
   const statusCounts = Object.fromEntries(
@@ -858,6 +970,7 @@ export function computeFunnel(
       human: 0,
       owner: 0,
       meetings: 0,
+      activeMeetings: 0,
       noAnswer: 0,
       gatekeeper: 0,
       notInterested: 0,
@@ -874,6 +987,7 @@ export function computeFunnel(
     row.assignedLeads++;
     const d = deriveCallStatus(l);
     if (d.key === "UNTOUCHED") row.untouchedLeft++;
+    if (d.key === "MEETING_BOOKED") row.activeMeetings++;
     const fu = extractFollowUp(l.notes);
     if (fu && d.key !== "NOT_INTERESTED" && isFollowUpOverdue(fu, nowMs)) row.overdueFollowUps++;
   }
@@ -927,19 +1041,37 @@ export function computeFunnel(
 
   let attendedMeetingsCount = 0;
   let noShowMeetingsCount = 0;
+  let scheduledPendingCount = 0;
+  let cancelledMeetingsCount = 0;
+  const structuredByCompany = new Set<string>();
+
+  for (const m of structuredMeetings) {
+    if (!poolIds.has(m.companyId)) continue;
+    structuredByCompany.add(m.companyId);
+    if (m.status === "COMPLETED") attendedMeetingsCount++;
+    else if (m.status === "NO_SHOW") noShowMeetingsCount++;
+    else if (m.status === "CANCELLED") cancelledMeetingsCount++;
+    else if (m.status === "SCHEDULED" || m.status === "RESCHEDULED") scheduledPendingCount++;
+  }
+
   for (const l of poolLeads) {
-    if (l.notes) {
-      if (l.notes.includes("(Meeting Attended)")) attendedMeetingsCount++;
-      if (l.notes.includes("(Meeting No-Show)")) noShowMeetingsCount++;
+    if (structuredByCompany.has(l.id)) continue;
+    const n = l.notes || "";
+    const hasAttended = /\(Meeting Attended\)/i.test(n);
+    const hasNoShow =
+      /\(Meeting No-Show\)|\bdont come in meeting\b|\bdidn['']t show\b|\bno[- ]show\b/i.test(n);
+    if (hasAttended) attendedMeetingsCount++;
+    if (hasNoShow) noShowMeetingsCount++;
+    if (!hasAttended && !hasNoShow && deriveCallStatus(l).key === "MEETING_BOOKED") {
+      scheduledPendingCount++;
     }
   }
   const completedMeetings = attendedMeetingsCount + noShowMeetingsCount;
-  const meetingShowRate =
+  // Never fabricate 100% when 0 meetings have attendance marked yet
+  const meetingShowRate: number | null =
     completedMeetings > 0
       ? Math.round((attendedMeetingsCount / completedMeetings) * 100)
-      : meetings > 0
-      ? 100
-      : 0;
+      : null;
 
   // Phase 6: Commercial deal stage aggregation
   const dealStageCounts: Record<DealStage, number> = {
@@ -986,9 +1118,10 @@ export function computeFunnel(
       human,
       owner: ownerConv,
       meetings,
+      historicalMeetingEvents,
       pickRate: pct(human, dialsTotal),
       ownerRate: pct(ownerConv, dialsTotal),
-      closeRate: pct(meetings, ownerConv),
+      closeRate: pct(meetings, ownerLeads),
       dialsPerOwner: ownerConv > 0 ? Math.round(dialsTotal / ownerConv) : 0,
       dialsPerMeeting: meetings > 0 ? Math.round(dialsTotal / meetings) : 0,
       avgAttempts: dialedLeads > 0 ? Math.round((attemptsSum / dialedLeads) * 10) / 10 : 0,
@@ -996,6 +1129,8 @@ export function computeFunnel(
       meetingShowRate,
       meetingsAttended: attendedMeetingsCount,
       meetingsNoShow: noShowMeetingsCount,
+      meetingsScheduledPending: scheduledPendingCount,
+      meetingsCancelled: cancelledMeetingsCount,
     },
     followUps: { scheduled: fuScheduled, overdue: fuOverdue, ownerNoNextStep: ownerNoNext },
     attemptLadder: ladder,
@@ -1020,5 +1155,259 @@ export function computeFunnel(
       legacyNoteCalls: events.filter((e) => e.source === "note" && poolIds.has(e.companyId)).length,
       leadsMissingState: missingState,
     },
+  };
+}
+
+/**
+ * Computes strictly isolated, 100% CRM-verified Email Marketing analytics
+ * (Product Marketing outreach) without mixing any cold-calling numbers.
+ */
+export function computeEmailFunnel(
+  allLeads: FunnelLead[],
+  events: CallEvent[],
+  members: FunnelMember[],
+  filters: FunnelFilters,
+  structuredMeetings: FunnelMeetingInput[] = []
+): EmailFunnelResult {
+  const { scope, timeframe, nowMs, customDays } = filters;
+  const range = timeframeRange(timeframe, nowMs, customDays);
+
+  const scopedAllLeads = allLeads.filter((l) => {
+    if (scope === "ALL") return true;
+    if (scope === "UNASSIGNED") return !l.assignedMemberId;
+    return l.assignedMemberId === scope;
+  });
+  const totalPool = scopedAllLeads.length;
+  const scopedAllIds = new Set(scopedAllLeads.map((l) => l.id));
+  const inRange = (e: CallEvent) => !range || (e.atMs >= range.from && e.atMs < range.to);
+  const scopedEvents = events.filter((e) => scopedAllIds.has(e.companyId) && inRange(e));
+  const touchedInPeriod = new Set(scopedEvents.map((e) => e.companyId));
+
+  const poolLeads = scopedAllLeads.filter((l) => {
+    if (timeframe === "ALL" || !range) return true;
+    const created = l.createdAtMs ? l.createdAtMs >= range.from && l.createdAtMs < range.to : false;
+    const updated = l.updatedAtMs ? l.updatedAtMs >= range.from && l.updatedAtMs < range.to : false;
+    return created || updated || touchedInPeriod.has(l.id);
+  });
+  const pool = poolLeads.length;
+  const poolIds = new Set(poolLeads.map((l) => l.id));
+
+  const stageCounts: Record<EmailStageKey, number> = {
+    NEW: 0,
+    EMAILED: 0,
+    NO_REPLY: 0,
+    REPLIED: 0,
+    INTERESTED: 0,
+    DEMO_BOOKED: 0,
+    NOT_INTERESTED: 0,
+    BAD_EMAIL: 0,
+  };
+
+  let fuScheduled = 0;
+  let fuOverdue = 0;
+  for (const l of poolLeads) {
+    const derived = deriveEmailStage(l);
+    stageCounts[derived.key]++;
+    const fu = extractFollowUp(l.notes);
+    if (fu && derived.key !== "NOT_INTERESTED" && derived.key !== "BAD_EMAIL" && derived.key !== "DEMO_BOOKED") {
+      fuScheduled++;
+      if (isFollowUpOverdue(fu, nowMs)) fuOverdue++;
+    }
+  }
+
+  const untouchedLeads = stageCounts.NEW;
+  const emailedLeads = pool - untouchedLeads;
+  const repliedLeads =
+    stageCounts.REPLIED +
+    stageCounts.INTERESTED +
+    stageCounts.DEMO_BOOKED +
+    stageCounts.NOT_INTERESTED;
+  const interestedLeads = stageCounts.INTERESTED + stageCounts.DEMO_BOOKED;
+  const activeDemosBooked = stageCounts.DEMO_BOOKED;
+  const historicalDemoEvents = scopedEvents.filter((e) => e.outcome === "MEETING_BOOKED").length;
+
+  const stages = [
+    {
+      id: "POOL",
+      label: "Leads in Email CRM",
+      description: "Verified prospects in Product Marketing outreach pool.",
+      count: pool,
+      pctOfPool: pool > 0 ? 100 : 0,
+      stepPct: 100,
+      hex: EMAIL_STAGE_DEFS.NEW.dot,
+    },
+    {
+      id: "EMAILED",
+      label: "Emailed (1st Touch+)",
+      description: "Prospects who received at least one outreach email.",
+      count: emailedLeads,
+      pctOfPool: pct(emailedLeads, pool),
+      stepPct: pct(emailedLeads, pool),
+      hex: EMAIL_STAGE_DEFS.EMAILED.dot,
+    },
+    {
+      id: "REPLIED",
+      label: "Replied",
+      description: "Prospects who replied (positive, questions, or declined).",
+      count: repliedLeads,
+      pctOfPool: pct(repliedLeads, pool),
+      stepPct: pct(repliedLeads, emailedLeads),
+      hex: EMAIL_STAGE_DEFS.REPLIED.dot,
+    },
+    {
+      id: "INTERESTED",
+      label: "Interested / Wants Info",
+      description: "Asked for deck, pricing, walkthrough, or demo.",
+      count: interestedLeads,
+      pctOfPool: pct(interestedLeads, pool),
+      stepPct: pct(interestedLeads, repliedLeads),
+      hex: EMAIL_STAGE_DEFS.INTERESTED.dot,
+    },
+    {
+      id: "DEMO_BOOKED",
+      label: "Demo Booked (Active)",
+      description: "Current scheduled demos in Email CRM.",
+      count: activeDemosBooked,
+      pctOfPool: pct(activeDemosBooked, pool),
+      stepPct: pct(activeDemosBooked, interestedLeads),
+      hex: EMAIL_STAGE_DEFS.DEMO_BOOKED.dot,
+    },
+  ];
+
+  // Meetings tracking for Email Outreach
+  let attended = 0;
+  let noShow = 0;
+  let scheduledPending = 0;
+  let cancelled = 0;
+  const seenCompany = new Set<string>();
+  for (const m of structuredMeetings) {
+    if (!poolIds.has(m.companyId)) continue;
+    seenCompany.add(m.companyId);
+    if (m.status === "COMPLETED") attended++;
+    else if (m.status === "NO_SHOW") noShow++;
+    else if (m.status === "CANCELLED") cancelled++;
+    else if (m.status === "SCHEDULED" || m.status === "RESCHEDULED") scheduledPending++;
+  }
+  for (const l of poolLeads) {
+    if (seenCompany.has(l.id)) continue;
+    const n = l.notes || "";
+    const hasAttended = /\(Meeting Attended\)/i.test(n);
+    const hasNoShow = /\(Meeting No-Show\)|\bdont come in meeting\b|\bno[- ]show\b/i.test(n);
+    if (hasAttended) attended++;
+    if (hasNoShow) noShow++;
+    if (!hasAttended && !hasNoShow && deriveEmailStage(l).key === "DEMO_BOOKED") scheduledPending++;
+  }
+  const showRate = attended + noShow > 0 ? Math.round((attended / (attended + noShow)) * 100) : null;
+
+  // Rep leaderboard
+  const repMap = new Map<string, EmailRepRow>();
+  for (const m of members) {
+    repMap.set(m.id, {
+      id: m.id,
+      name: m.name,
+      title: m.title || "Email Marketer",
+      assignedLeads: 0,
+      untouchedLeft: 0,
+      emailedLeads: 0,
+      repliedLeads: 0,
+      interestedLeads: 0,
+      overdueFollowUps: 0,
+      emailsLogged: 0,
+      activeDemosBooked: 0,
+      replyRate: 0,
+    });
+  }
+  for (const l of scopedAllLeads) {
+    if (!l.assignedMemberId) continue;
+    const row = repMap.get(l.assignedMemberId);
+    if (!row) continue;
+    row.assignedLeads++;
+    const d = deriveEmailStage(l);
+    if (d.key === "NEW") row.untouchedLeft++;
+    else row.emailedLeads++;
+    if (d.key === "REPLIED" || d.key === "INTERESTED" || d.key === "DEMO_BOOKED" || d.key === "NOT_INTERESTED") {
+      row.repliedLeads++;
+    }
+    if (d.key === "INTERESTED" || d.key === "DEMO_BOOKED") {
+      row.interestedLeads++;
+    }
+    if (d.key === "DEMO_BOOKED") row.activeDemosBooked++;
+    const fu = extractFollowUp(l.notes);
+    if (fu && d.key !== "NOT_INTERESTED" && d.key !== "BAD_EMAIL" && d.key !== "DEMO_BOOKED" && isFollowUpOverdue(fu, nowMs)) {
+      row.overdueFollowUps++;
+    }
+  }
+  for (const e of scopedEvents) {
+    if (!e.memberId) continue;
+    const row = repMap.get(e.memberId);
+    if (row) row.emailsLogged++;
+  }
+  for (const r of repMap.values()) {
+    r.replyRate = pct(r.repliedLeads, r.emailedLeads);
+  }
+
+  // Daily 14-day Email Activity
+  const dailyMap = new Map<string, { dayKey: string; dayLabel: string; logged: number; replied: number; demos: number }>();
+  for (let i = 13; i >= 0; i--) {
+    const ms = nowMs - i * 86400000;
+    const key = zonedDayKey(ms, CALLER_TIMEZONE);
+    dailyMap.set(key, { dayKey: key, dayLabel: zonedDayLabel(ms, CALLER_TIMEZONE), logged: 0, replied: 0, demos: 0 });
+  }
+  for (const e of events) {
+    if (!poolIds.has(e.companyId)) continue;
+    const p = dailyMap.get(zonedDayKey(e.atMs, CALLER_TIMEZONE));
+    if (!p) continue;
+    p.logged++;
+    const depth = CALL_STATUS_DEFS[e.outcome].depth;
+    if (depth >= 2) p.replied++;
+    if (depth >= 4) p.demos++;
+  }
+
+  const dealStageCounts: Record<DealStage, number> = {
+    NONE: 0,
+    MEETING_BOOKED: 0,
+    DISCOVERY: 0,
+    PROPOSAL: 0,
+    NEGOTIATION: 0,
+    CLOSED_WON: 0,
+    CLOSED_LOST: 0,
+  };
+  let activeDealCount = 0;
+  let totalDealValueUsd = 0;
+  for (const l of poolLeads) {
+    const stage = (l.dealStage as DealStage) || "NONE";
+    if (stage in dealStageCounts) dealStageCounts[stage]++;
+    if (stage === "MEETING_BOOKED" || stage === "DISCOVERY" || stage === "PROPOSAL" || stage === "NEGOTIATION") {
+      activeDealCount++;
+      if (typeof l.dealValueUsd === "number") totalDealValueUsd += l.dealValueUsd;
+    }
+  }
+
+  return {
+    pool,
+    totalPool,
+    stageCounts,
+    stages,
+    activity: {
+      totalLogged: scopedEvents.length,
+      emailedLeads,
+      untouchedLeads,
+      repliedLeads,
+      interestedLeads,
+      activeDemosBooked,
+      historicalDemoEvents,
+      bouncedLeads: stageCounts.BAD_EMAIL,
+      declinedLeads: stageCounts.NOT_INTERESTED,
+      replyRate: pct(repliedLeads, emailedLeads),
+      interestRate: pct(interestedLeads, emailedLeads),
+      demoRate: pct(activeDemosBooked, emailedLeads),
+    },
+    followUps: { scheduled: fuScheduled, overdue: fuOverdue },
+    meetings: { activeBooked: activeDemosBooked, scheduledPending, attended, noShow, cancelled, showRate },
+    reps: [...repMap.values()].filter((r) => r.assignedLeads > 0 || r.emailsLogged > 0),
+    daily: [...dailyMap.values()],
+    dealStageCounts,
+    activeDealCount,
+    totalDealValueUsd,
   };
 }

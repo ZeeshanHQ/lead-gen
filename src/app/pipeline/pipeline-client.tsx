@@ -33,6 +33,21 @@ import {
   RefreshCw,
 } from "lucide-react";
 
+interface ChannelAnalyticsBundle {
+  marketId: string;
+  marketKey: string;
+  marketName: string;
+  leads: LeadRow[];
+  callEvents: any[];
+  structuredMeetings: Array<{
+    id: string;
+    companyId: string;
+    status: string;
+    meetingAtMs: number;
+    platform?: string | null;
+  }>;
+}
+
 interface PipelineClientProps {
   initialDeals: any[];
   contacts: any[];
@@ -40,6 +55,17 @@ interface PipelineClientProps {
   leads?: LeadRow[];
   teamCallers?: TeamMember[];
   callEvents?: any[];
+  structuredMeetings?: Array<{
+    id: string;
+    companyId: string;
+    status: string;
+    meetingAtMs: number;
+    platform?: string | null;
+  }>;
+  callingBundle?: ChannelAnalyticsBundle | null;
+  emailBundle?: ChannelAnalyticsBundle | null;
+  marketKey?: string;
+  marketCategory?: string;
   marketName?: string;
   tenantName?: string;
   initialTab?: "PIPELINE" | "ANALYTICS";
@@ -111,6 +137,11 @@ export function PipelineClient({
   leads = [],
   teamCallers = [],
   callEvents = [],
+  structuredMeetings = [],
+  callingBundle = null,
+  emailBundle = null,
+  marketKey = "",
+  marketCategory = "",
   marketName = "All Niches",
   tenantName = "Astraventa",
   initialTab = "PIPELINE",
@@ -689,6 +720,11 @@ export function PipelineClient({
             leads={leads}
             teamCallers={teamCallers}
             callEvents={callEvents}
+            structuredMeetings={structuredMeetings}
+            callingBundle={callingBundle}
+            emailBundle={emailBundle}
+            marketKey={marketKey}
+            marketCategory={marketCategory}
             marketName={marketName}
             tenantName={tenantName}
             isOwner={isOwner}
