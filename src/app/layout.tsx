@@ -8,6 +8,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 import { getActiveContext, type MarketView, type TenantWorkspace } from "@/server/repo/markets";
 import { getActiveTeamMember } from "@/server/repo/team";
+import { sanitizeMemberForClient } from "@/server/auth-guards";
 import type { TeamMember } from "@/server/domain/team";
 
 export const dynamic = "force-dynamic";
@@ -40,45 +41,54 @@ export default async function RootLayout({
 
   try {
     const db = await getDb();
-    const [ctx, teamCtx] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const teamCtx = await getActiveTeamMember(db);
 
-    activeTenant = ctx.tenant;
-    allTenants = ctx.allTenants;
-    activeMarket = ctx.market;
-    tenantMarkets = ctx.tenantMarkets;
-    allMarkets = ctx.allMarkets;
-
-    activeMember = teamCtx.activeMember;
-    allMembers = teamCtx.allMembers;
-
-    reviewCount = ctx.market.reviewCount || 0;
-    approvedCount = ctx.market.approvedCount || 0;
-
-    const isOwnerOrManager =
-      !activeMember ||
-      activeMember.role === "OWNER" ||
-      Boolean(activeMember.permissions.manageTeamAndSettings);
-
-    if (isOwnerOrManager) {
-      const [row] = await db
-        .select({ n: sql<number>`count(*)::int` })
-        .from(companies)
-        .where(inArray(companies.status, [...POST_APPROVAL]));
-      callerCount = Number(row?.n ?? 0);
+    if (!teamCtx.activeMember || teamCtx.activeMember.id === "guest") {
+      // Unauthenticated visitors (/login, /invite) must not receive workspace topology or member lists
+      activeMember = teamCtx.activeMember;
     } else {
-      const [row] = await db
-        .select({ n: sql<number>`count(*)::int` })
-        .from(companies)
-        .where(
-          and(
-            eq(companies.assignedMemberId, activeMember.id),
-            inArray(companies.status, [...POST_APPROVAL])
-          )
-        );
-      callerCount = Number(row?.n ?? 0);
+      const ctx = await getActiveContext(db);
+      activeTenant = ctx.tenant;
+      allTenants = ctx.allTenants;
+      activeMarket = ctx.market;
+      tenantMarkets = ctx.tenantMarkets;
+      allMarkets = ctx.allMarkets;
+
+      const isOwnerOrManager =
+        teamCtx.activeMember.role === "OWNER" ||
+        Boolean(teamCtx.activeMember.permissions.manageTeamAndSettings);
+
+      activeMember = sanitizeMemberForClient(teamCtx.activeMember, {
+        includeInviteToken: false,
+      });
+      allMembers = teamCtx.allMembers.map((m) =>
+        sanitizeMemberForClient(m, {
+          includeInviteToken: false,
+          includeEmail: isOwnerOrManager || m.id === teamCtx.activeMember.id,
+        })
+      );
+
+      reviewCount = ctx.market.reviewCount || 0;
+      approvedCount = ctx.market.approvedCount || 0;
+
+      if (isOwnerOrManager) {
+        const [row] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(companies)
+          .where(inArray(companies.status, [...POST_APPROVAL]));
+        callerCount = Number(row?.n ?? 0);
+      } else {
+        const [row] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(companies)
+          .where(
+            and(
+              eq(companies.assignedMemberId, teamCtx.activeMember.id),
+              inArray(companies.status, [...POST_APPROVAL])
+            )
+          );
+        callerCount = Number(row?.n ?? 0);
+      }
     }
   } catch {
     // Safe fallback if DB is initializing

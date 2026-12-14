@@ -5,17 +5,10 @@ import { getSessionMemberId } from "@/server/auth";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
+export async function POST() {
   try {
-    let memberId = await getSessionMemberId();
-    try {
-      const body = await req.json();
-      if (body?.memberId) {
-        memberId = body.memberId;
-      }
-    } catch {
-      // Ignore JSON parse errors
-    }
+    // Strictly authenticate the current session user — never accept client-supplied memberId
+    const memberId = await getSessionMemberId();
 
     if (memberId && memberId !== "guest") {
       const db = await getDb();
@@ -23,7 +16,7 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ ok: true });
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Failed to mark leave" }, { status: 500 });
   }
 }

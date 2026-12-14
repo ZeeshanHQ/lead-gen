@@ -1,15 +1,24 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { PlaySquare } from "lucide-react";
 import { getDb } from "@/server/db/client";
 import { getRecentRuns } from "@/server/research/runner";
 import { getActiveContext } from "@/server/repo/markets";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { RunsClient } from "./runs-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function RunsPage() {
   const db = await getDb();
-  const { market } = await getActiveContext(db);
+  const [{ market }, { activeMember }] = await Promise.all([
+    getActiveContext(db),
+    getActiveTeamMember(db),
+  ]);
+  if (!canMemberAccessPath(activeMember, "/runs")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
   const rawRuns = await getRecentRuns(db, 30, market.id);
 
   const runs = rawRuns.map((r) => ({

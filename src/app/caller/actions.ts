@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getDb, type Db } from "@/server/db/client";
 import { recordCallFeedback, updateCompanyDealStage, type CallFeedbackInput } from "@/server/repo/caller";
-import { getSetting, setSetting, getActor } from "@/server/repo/settings";
+import { getSetting, setSetting, getActor, getDialerConfig, getCalendlyConfig } from "@/server/repo/settings";
 import { getActiveTeamMember } from "@/server/repo/team";
 import { DEFAULT_DIALER_CONFIG, type DialerConfig } from "@/server/domain/dialer";
 import {
@@ -11,6 +11,14 @@ import {
   fetchCalendlyEventDetails,
   type CalendlyConfig,
 } from "@/server/domain/calendly";
+import {
+  isMemberAllowedInMarket,
+  requireAuthenticatedMember,
+  requireCompanyAccess,
+  requireOwnerOrManager,
+  requirePermission,
+} from "@/server/auth-guards";
+import { assertSafeExternalHttpUrl, isSafeExternalHttpUrl } from "@/server/domain/url-safety";
 import { companies, meetings } from "@/server/db/schema";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
@@ -69,6 +77,8 @@ function revalidateCrmAndAnalytics(companyId?: string) {
 export async function logCallFeedbackAction(input: CallFeedbackInput) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db, input.actor);
     const result = await recordCallFeedback(db, {
       ...input,
@@ -92,34 +102,37 @@ export async function logCallFeedbackAction(input: CallFeedbackInput) {
   }
 }
 
-export async function getDialerConfigServer(): Promise<DialerConfig> {
+async function getDialerConfigServer(): Promise<DialerConfig> {
   const db = await getDb();
-  const saved = await getSetting<Partial<DialerConfig>>(db, "dialer_config");
-  return {
-    ...DEFAULT_DIALER_CONFIG,
-    ...(saved || {}),
-  };
+  return getDialerConfig(db);
 }
 
 export async function saveDialerConfigAction(input: Partial<DialerConfig>) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const current = await getDialerConfigServer();
+    const nextWebhookUrl = (input.webhookUrl ?? current.webhookUrl).trim();
+    if (nextWebhookUrl) {
+      assertSafeExternalHttpUrl(nextWebhookUrl, "Dialer Webhook URL");
+    }
+    const nextApiKey =
+      input.apiKey && input.apiKey.trim() ? input.apiKey.trim() : current.apiKey;
     const updated: DialerConfig = {
       ...current,
       ...input,
       platformName: (input.platformName ?? current.platformName).trim() || "External Dialer",
       launchUrlTemplate:
         (input.launchUrlTemplate ?? current.launchUrlTemplate).trim() || "tel:{phone}",
-      webhookUrl: (input.webhookUrl ?? current.webhookUrl).trim(),
-      apiKey: (input.apiKey ?? current.apiKey).trim(),
+      webhookUrl: nextWebhookUrl,
+      apiKey: nextApiKey,
       defaultCampaign: (input.defaultCampaign ?? current.defaultCampaign).trim() || "Outbound Leads",
     };
 
     await setSetting(db, "dialer_config", updated, actor);
     revalidatePath("/", "layout");
-    return { ok: true, config: updated };
+    return { ok: true, config: { ...updated, apiKey: "" } };
   } catch (err: any) {
     return { ok: false, error: err.message || "Could not save dialer settings" };
   }
@@ -143,6 +156,7 @@ export interface DialerLeadPayload {
 export async function pushLeadsToDialerAction(leads: DialerLeadPayload[]) {
   try {
     const db = await getDb();
+    await requirePermission(db, ["exportAndSync", "approveLeads", "manageTeamAndSettings"]);
     const actor = await getActor(db);
     const config = await getDialerConfigServer();
 
@@ -174,7 +188,7 @@ export async function pushLeadsToDialerAction(leads: DialerLeadPayload[]) {
     };
 
     let remoteDelivered = false;
-    if (config.webhookUrl && /^https?:\/\//i.test(config.webhookUrl)) {
+    if (config.webhookUrl && isSafeExternalHttpUrl(config.webhookUrl)) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
@@ -233,6 +247,7 @@ export async function assignLeadAction(input: {
 }) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await resolveCallerActor(db);
     const { assignLeadToMember } = await import("@/server/repo/caller");
     await assignLeadToMember(db, input.companyId, input.memberId, input.memberName, actor);
@@ -252,6 +267,7 @@ export async function assignSelectedLeadsAction(input: {
     const ids = Array.from(new Set((input.companyIds || []).filter(Boolean))).slice(0, 1000);
     if (ids.length === 0) return { ok: false, error: "No leads selected" };
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await resolveCallerActor(db);
     const { assignLeadToMember } = await import("@/server/repo/caller");
     let assignedCount = 0;
@@ -271,6 +287,7 @@ export async function assignSelectedLeadsAction(input: {
 export async function autoDistributeLeadsAction(input: { marketId: string }) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await resolveCallerActor(db);
     const { listTeamMembers } = await import("@/server/repo/team");
     const { listMarkets } = await import("@/server/repo/markets");
@@ -328,6 +345,8 @@ export async function updateLeadCrmDetailsAction(
 ) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "editContacts");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db);
     const { updateLeadCrmDetails } = await import("@/server/repo/caller");
     const res = await updateLeadCrmDetails(db, input, actor);
@@ -344,6 +363,8 @@ export async function updateLeadStatusQuickAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db);
     const { updateLeadStatusQuick } = await import("@/server/repo/caller");
     const res = await updateLeadStatusQuick(db, input.companyId, input.status, actor);
@@ -361,6 +382,8 @@ export async function updateLeadFollowUpAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db);
     const { updateLeadFollowUp } = await import("@/server/repo/caller");
     const res = await updateLeadFollowUp(
@@ -385,6 +408,8 @@ export async function resetLeadCallStatusAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db);
     const { resetLeadCallStatus } = await import("@/server/repo/caller");
     const res = await resetLeadCallStatus(db, {
@@ -415,6 +440,8 @@ export async function deleteCallLogEntryAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db);
     const { deleteCallLogEntry } = await import("@/server/repo/caller");
     const res = await deleteCallLogEntry(db, input.companyId, input.logIndex, actor);
@@ -439,6 +466,10 @@ export async function createManualCrmLeadAction(
 ) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "editContacts");
+    if (input.marketId && !(await isMemberAllowedInMarket(db, activeMember, input.marketId))) {
+      return { ok: false, error: "Forbidden: Market access denied" };
+    }
     const actor = await resolveCallerActor(db);
     const { createManualCrmLead } = await import("@/server/repo/caller");
     const lead = await createManualCrmLead(db, input, actor);
@@ -475,6 +506,8 @@ export async function updateLeadSmartFieldAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db);
     const { updateLeadSmartField } = await import("@/server/repo/caller");
     const res = await updateLeadSmartField(
@@ -498,6 +531,7 @@ export async function addCustomCrmColumnAction(input: {
 }) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const { addCustomCrmColumn } = await import("@/server/repo/caller");
     const columns = await addCustomCrmColumn(
@@ -520,6 +554,7 @@ export async function deleteCustomCrmColumnAction(input: {
 }) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const { deleteCustomCrmColumn } = await import("@/server/repo/caller");
     const columns = await deleteCustomCrmColumn(db, input.marketId, input.columnKey, actor);
@@ -539,6 +574,7 @@ export async function assignBulkLeadsToCallerAction(input: {
 }) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const { assignBulkLeadsToCaller } = await import("@/server/repo/caller");
     const res = await assignBulkLeadsToCaller(db, {
@@ -560,6 +596,7 @@ export async function unassignCallerLeadsAction(input: {
 }) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const { unassignCallerLeads } = await import("@/server/repo/caller");
     const res = await unassignCallerLeads(db, {
@@ -576,7 +613,7 @@ export async function unassignCallerLeadsAction(input: {
   }
 }
 
-export async function getCallerShiftConfigServer(): Promise<CallerShiftConfig> {
+async function getCallerShiftConfigServer(): Promise<CallerShiftConfig> {
   const db = await getDb();
   const saved = await getSetting<Partial<CallerShiftConfig>>(db, "caller_shift_config");
   return {
@@ -688,6 +725,8 @@ export async function sendProspectEmailAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db, input.actor);
     const result = await sendAndLogProspectEmail(db, {
       ...input,
@@ -714,6 +753,8 @@ export async function sendProspectEmailAction(input: {
 export async function getCompanyEmailsAction(companyId: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requireAuthenticatedMember(db);
+    await requireCompanyAccess(db, companyId, activeMember);
     const emails = await getEmailActivitiesForCompany(db, companyId);
     return { success: true, emails };
   } catch (err: any) {
@@ -734,6 +775,11 @@ export async function bookDiscoveryMeetingAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
+    if (input.meetingUrl && input.meetingUrl.trim()) {
+      assertSafeExternalHttpUrl(input.meetingUrl, "Meeting URL");
+    }
     const actor = await resolveCallerActor(db, input.bookedBy);
     const result = await bookDiscoveryMeeting(db, {
       ...input,
@@ -769,6 +815,16 @@ export async function updateMeetingOutcomeAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    const [mtg] = await db
+      .select({ companyId: meetings.companyId })
+      .from(meetings)
+      .where(eq(meetings.id, input.meetingId))
+      .limit(1);
+    if (!mtg) {
+      return { success: false, error: "Meeting not found" };
+    }
+    await requireCompanyAccess(db, mtg.companyId, activeMember);
     const actor = await resolveCallerActor(db, input.actor);
     const result = await updateMeetingOutcome(db, {
       ...input,
@@ -795,6 +851,8 @@ export async function updateMeetingOutcomeAction(input: {
 export async function getCompanyMeetingsAction(companyId: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requireAuthenticatedMember(db);
+    await requireCompanyAccess(db, companyId, activeMember);
     const rows = await getMeetingsForCompany(db, companyId);
     return { success: true, meetings: rows };
   } catch (err: any) {
@@ -802,13 +860,9 @@ export async function getCompanyMeetingsAction(companyId: string) {
   }
 }
 
-export async function getCalendlyConfigServer(): Promise<CalendlyConfig> {
+async function getCalendlyConfigServer(): Promise<CalendlyConfig> {
   const db = await getDb();
-  const saved = await getSetting<Partial<CalendlyConfig>>(db, "calendly_config");
-  return {
-    ...DEFAULT_CALENDLY_CONFIG,
-    ...(saved || {}),
-  };
+  return getCalendlyConfig(db);
 }
 
 export async function bookCalendlyScheduledMeetingAction(input: {
@@ -825,6 +879,9 @@ export async function bookCalendlyScheduledMeetingAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
+    assertSafeExternalHttpUrl(input.fallbackMeetingUrl, "Meeting URL");
     const actor = await resolveCallerActor(db, input.bookedBy);
     const cfg = await getCalendlyConfigServer();
 
@@ -888,6 +945,8 @@ export async function markLeadNoShowRecoveryAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "callerWorkbench");
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db, input.actor);
     const existingMeetings = input.meetingId
       ? [{ id: input.meetingId }]
@@ -997,6 +1056,8 @@ export async function updateCompanyDealStageAction(input: {
 }) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "callerWorkbench"]);
+    await requireCompanyAccess(db, input.companyId, activeMember);
     const actor = await resolveCallerActor(db, input.actor);
     const result = await updateCompanyDealStage(db, {
       ...input,

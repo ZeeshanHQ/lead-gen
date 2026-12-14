@@ -1,6 +1,9 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { getDb } from "@/server/db/client";
 import { listAudit, distinctAuditActions } from "@/server/repo/detail";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +15,10 @@ export default async function AuditLogPage({
 }) {
   const { action, q } = await searchParams;
   const db = await getDb();
+  const { activeMember } = await getActiveTeamMember(db);
+  if (!canMemberAccessPath(activeMember, "/audit")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
   const entries = await listAudit(db, { action, q });
   const distinctActions = await distinctAuditActions(db);
 

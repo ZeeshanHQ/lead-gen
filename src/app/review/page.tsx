@@ -1,12 +1,21 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { getDb } from "@/server/db/client";
 import { loadLeadRows, distinctStates } from "@/server/repo/queue";
 import { getActiveContext } from "@/server/repo/markets";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { ReviewTable } from "./review-table";
 
 export const dynamic = "force-dynamic";
 
 export default async function ReviewQueuePage() {
+  const dbAuth = await getDb();
+  const { activeMember } = await getActiveTeamMember(dbAuth);
+  if (!canMemberAccessPath(activeMember, "/review")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
+
   let leads: any[] = [];
   let states: string[] = [];
   let marketName = "Active Niche";

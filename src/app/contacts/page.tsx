@@ -1,15 +1,24 @@
 import React from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getDb } from "@/server/db/client";
 import { listAllContacts } from "@/server/repo/detail";
 import { getActiveContext } from "@/server/repo/markets";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { ContactQualityBadge, ProvenanceBadge } from "@/components/badges";
 
 export const dynamic = "force-dynamic";
 
 export default async function ContactsPage() {
   const db = await getDb();
-  const { market } = await getActiveContext(db);
+  const [{ market }, { activeMember }] = await Promise.all([
+    getActiveContext(db),
+    getActiveTeamMember(db),
+  ]);
+  if (!canMemberAccessPath(activeMember, "/contacts")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
   const rows = await listAllContacts(db, market.id);
 
   return (

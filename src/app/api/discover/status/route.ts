@@ -6,6 +6,7 @@ import { getRunTelemetry, type TelemetryLogEntry } from "@/server/research/telem
 import { executeQueuedBatch } from "@/server/research/runner";
 import { getActiveContext } from "@/server/repo/markets";
 import { getActiveTeamMember } from "@/server/repo/team";
+import { isMemberAllowedInMarket, requirePermission } from "@/server/auth-guards";
 import { loadLeadRows } from "@/server/repo/queue";
 import { resolveGate, passesLeadRowGate } from "@/server/domain/gate";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
@@ -23,6 +24,7 @@ export async function GET(req: NextRequest) {
     }
 
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "discoverLeads");
     let [runRow] = await db
       .select()
       .from(researchRuns)
@@ -31,6 +33,9 @@ export async function GET(req: NextRequest) {
 
     if (!runRow) {
       return NextResponse.json({ ok: false, error: "Run not found" }, { status: 404 });
+    }
+    if (runRow.marketId && !(await isMemberAllowedInMarket(db, activeMember, runRow.marketId))) {
+      return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
     }
 
     // Serverless Driver: Only step batch from /status on Vercel serverless, OR if the persistent

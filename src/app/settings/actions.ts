@@ -3,7 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { getDb } from "@/server/db/client";
-import { setSetting, getActor } from "@/server/repo/settings";
+import { getSetting, setSetting, getActor } from "@/server/repo/settings";
+import { requireOwnerOrManager } from "@/server/auth-guards";
+import { isSafeExternalHttpUrl } from "@/server/domain/url-safety";
+import {
+  DEFAULT_CALENDLY_CONFIG,
+  normalizeCalendlyUrl,
+  type CalendlyConfig,
+} from "@/server/domain/calendly";
+import { startSession } from "@/server/auth";
 import {
   inviteTeamMember,
   updateTeamMemberAccess,
@@ -19,11 +27,71 @@ import {
 import { getActiveContext, switchActiveMarket } from "@/server/repo/markets";
 import { ROLE_PRESETS } from "@/server/domain/team";
 
+const EDITABLE_UI_SETTINGS = new Set([
+  "actor_name",
+  "save_raw_snapshots",
+  "snapshot_retention_days",
+  "dedupe_phone_hard",
+  "review_sla_hours",
+  "default_sheet_target",
+  "stale_days",
+  "dry_run_default",
+  "auto_approval_enabled",
+  "calendly_config",
+  "caller_shift_config",
+]);
+
 export async function updateSettingAction(key: string, value: unknown) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
+    if (!EDITABLE_UI_SETTINGS.has(key)) {
+      return { ok: false, error: "Forbidden: Setting key cannot be modified via this endpoint." };
+    }
     const actor = await getActor(db);
-    await setSetting(db, key, value, actor);
+
+    let nextValue = value;
+    if (key === "calendly_config" && value && typeof value === "object") {
+      const existingRaw = await getSetting<Partial<CalendlyConfig>>(db, "calendly_config");
+      const existing: CalendlyConfig = {
+        ...DEFAULT_CALENDLY_CONFIG,
+        ...(existingRaw || {}),
+      };
+      const incoming = value as Partial<CalendlyConfig>;
+      const reUrl = normalizeCalendlyUrl(incoming.realEstateUrl ?? existing.realEstateUrl);
+      const pmUrl = normalizeCalendlyUrl(incoming.productMarketingUrl ?? existing.productMarketingUrl);
+      const defUrl = normalizeCalendlyUrl(incoming.defaultUrl ?? existing.defaultUrl);
+
+      for (const [label, u] of [
+        ["Real Estate Calendly URL", reUrl],
+        ["Product Marketing Calendly URL", pmUrl],
+        ["Default Calendly URL", defUrl],
+      ] as const) {
+        if (u && !isSafeExternalHttpUrl(u)) {
+          return { ok: false, error: `Invalid ${label}: only public http(s) URLs are allowed.` };
+        }
+      }
+
+      nextValue = {
+        ...existing,
+        enabled: incoming.enabled ?? existing.enabled,
+        defaultUrl: defUrl || reUrl || existing.defaultUrl,
+        realEstateUrl: reUrl,
+        productMarketingUrl: pmUrl,
+        // Preserve stored server secrets when masked/blank in UI
+        personalAccessToken:
+          incoming.personalAccessToken && incoming.personalAccessToken.trim()
+            ? incoming.personalAccessToken.trim()
+            : existing.personalAccessToken,
+        webhookSigningKey:
+          incoming.webhookSigningKey && incoming.webhookSigningKey.trim()
+            ? incoming.webhookSigningKey.trim()
+            : existing.webhookSigningKey,
+        autoSaveOnSchedule: incoming.autoSaveOnSchedule ?? existing.autoSaveOnSchedule,
+      };
+    }
+
+    await setSetting(db, key, nextValue, actor);
     revalidatePath("/", "layout");
     return { ok: true };
   } catch (err: any) {
@@ -34,6 +102,7 @@ export async function updateSettingAction(key: string, value: unknown) {
 export async function inviteTeamMemberAction(input: InviteMemberInput) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const member = await inviteTeamMember(db, input, actor);
 
@@ -64,6 +133,7 @@ export async function updateTeamMemberAccessAction(
 ) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const member = await updateTeamMemberAccess(db, memberId, input, actor);
     revalidatePath("/", "layout");
@@ -101,6 +171,7 @@ export async function updateMyProfileAction(input: { name: string; title?: strin
 export async function regenerateInviteTokenAction(memberId: string) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const { inviteToken } = await regenerateInviteToken(db, memberId, actor);
     revalidatePath("/settings");
@@ -113,6 +184,7 @@ export async function regenerateInviteTokenAction(memberId: string) {
 export async function removeTeamMemberAction(memberId: string) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     await removeTeamMember(db, memberId, actor);
     revalidatePath("/", "layout");
@@ -125,16 +197,16 @@ export async function removeTeamMemberAction(memberId: string) {
 export async function switchActiveMemberAction(memberId: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requireOwnerOrManager(db);
+    if (activeMember.role !== "OWNER") {
+      return { ok: false, error: "Forbidden: Only the Workspace Owner can switch user views." };
+    }
     const actor = await getActor(db);
     const member = await switchActiveMember(db, memberId, actor);
 
     try {
+      await startSession(member.id);
       const jar = await cookies();
-      jar.set("astraventa_member_id", member.id, {
-        path: "/",
-        maxAge: 60 * 60 * 24 * 365,
-        sameSite: "lax",
-      });
 
       // If this member has restricted niche access, ensure active market is within their allowed list
       if (member.nicheScope === "SELECTED" && member.allowedNicheIds.length > 0) {
@@ -165,12 +237,8 @@ export async function acceptTeamInviteAction(token: string) {
     const member = await acceptTeamInvite(db, token);
 
     try {
+      await startSession(member.id);
       const jar = await cookies();
-      jar.set("astraventa_member_id", member.id, {
-        path: "/",
-        maxAge: 60 * 60 * 24 * 365,
-        sameSite: "lax",
-      });
 
       if (member.nicheScope === "SELECTED" && member.allowedNicheIds.length > 0) {
         const ctx = await getActiveContext(db);
@@ -203,6 +271,7 @@ export async function sendTeamInviteEmailAction({
 }) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const [allMembers, ctx] = await Promise.all([
       listTeamMembers(db),

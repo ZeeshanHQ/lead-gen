@@ -3,9 +3,9 @@
  * Credentials live under `auth_credentials` and OTPs under `auth_email_otps`
  * in system_settings, keeping sensitive hashes isolated from client payloads.
  */
-import { scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { scryptSync, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { Db } from "./db/client";
 import { systemSettings } from "./db/schema";
 import { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, signSession, verifySession } from "./session";
@@ -114,8 +114,8 @@ export async function requestEmailOtp(
     };
   }
 
-  // Generate cryptographic 6-digit code
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  // Cryptographically secure 6-digit code
+  const code = String(randomInt(100000, 1000000));
   const salt = randomBytes(16).toString("hex");
   const hash = scryptSync(code, salt, 64).toString("hex");
   const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
@@ -131,10 +131,27 @@ export async function requestEmailOtp(
     workspaceName: "Astraventa",
   });
 
+  if (!dispatch.directSent) {
+    // Only allow local non-production initial setup preview; NEVER expose OTPs in production or for existing accounts
+    const canDevPreview =
+      process.env.NODE_ENV !== "production" && needsInitialOwner;
+    if (!canDevPreview) {
+      return {
+        ok: false,
+        error:
+          "Email verification delivery is currently unavailable. Please sign in with your password or verify email provider configuration.",
+      };
+    }
+    return {
+      ok: true,
+      directSent: false,
+      codePreview: code,
+    };
+  }
+
   return {
     ok: true,
-    directSent: dispatch.directSent,
-    codePreview: dispatch.directSent ? undefined : code,
+    directSent: true,
   };
 }
 
@@ -208,10 +225,21 @@ export async function verifyEmailOtp(
 
 export async function startSession(memberId: string): Promise<void> {
   const jar = await cookies();
+  let useSecureCookie = process.env.NODE_ENV === "production";
+  try {
+    const hdrs = await headers();
+    const proto = hdrs.get("x-forwarded-proto") || "";
+    const host = hdrs.get("host") || "";
+    if (proto === "http" || host.startsWith("localhost") || host.startsWith("127.0.0.1")) {
+      useSecureCookie = false;
+    }
+  } catch {
+    // Fallback to env default
+  }
   jar.set(SESSION_COOKIE, await signSession(memberId), {
     path: "/",
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: useSecureCookie,
     sameSite: "lax",
     maxAge: SESSION_MAX_AGE_SECONDS,
   });

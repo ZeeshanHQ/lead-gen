@@ -10,9 +10,11 @@ import {
   type RunMode,
 } from "@/server/research/runner";
 import { getSetting } from "@/server/repo/settings";
+import { requirePermission } from "@/server/auth-guards";
 
 export async function triggerRunAction(formData: FormData) {
   const db = await getDb();
+  await requirePermission(db, ["discoverLeads", "editRules", "manageTeamAndSettings"]);
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
   const { getActiveContext } = await import("@/server/repo/markets");
   const { market, rule } = await getActiveContext(db);
@@ -49,6 +51,7 @@ export async function triggerRunAction(formData: FormData) {
 
 export async function pauseRunAction(runId: string) {
   const db = await getDb();
+  await requirePermission(db, ["discoverLeads", "editRules", "manageTeamAndSettings"]);
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
   await pauseRun(db, runId, actor);
   revalidatePath("/runs");
@@ -57,6 +60,7 @@ export async function pauseRunAction(runId: string) {
 
 export async function cancelRunAction(runId: string) {
   const db = await getDb();
+  await requirePermission(db, ["discoverLeads", "editRules", "manageTeamAndSettings"]);
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
   await cancelRun(db, runId, actor);
   revalidatePath("/runs");

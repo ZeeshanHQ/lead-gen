@@ -1,7 +1,10 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { Radio } from "lucide-react";
 import { getDb } from "@/server/db/client";
 import { listProviders } from "@/server/providers/registry";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { sources as sourcesTable } from "@/server/db/schema";
 import { SourcesClient } from "./sources-client";
 
@@ -9,6 +12,10 @@ export const dynamic = "force-dynamic";
 
 export default async function SourcesPage() {
   const db = await getDb();
+  const { activeMember } = await getActiveTeamMember(db);
+  if (!canMemberAccessPath(activeMember, "/sources")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
   const providers = await listProviders(db);
   const rows = await db.select().from(sourcesTable);
   const rowMap = new Map(rows.map((r) => [r.key, r]));

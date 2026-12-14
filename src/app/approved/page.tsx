@@ -1,11 +1,17 @@
 import React from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getDb } from "@/server/db/client";
 import { loadLeadRows } from "@/server/repo/queue";
 import { listSyncEligibleIds } from "@/server/repo/approvals";
 import { getActiveContext } from "@/server/repo/markets";
 import { getActiveTeamMember } from "@/server/repo/team";
-import { getDialerConfigServer } from "@/app/caller/actions";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
+import { getDialerConfig } from "@/server/repo/settings";
+import {
+  sanitizeDialerConfigForClient,
+  sanitizeMemberForClient,
+} from "@/server/auth-guards";
 import { factValue } from "@/server/domain/facts";
 import { CrmLeadSheet, type CrmLeadItem } from "@/components/crm-lead-sheet";
 import { Sheet, PhoneCall, Download } from "lucide-react";
@@ -20,11 +26,14 @@ export default async function ApprovedLeadsPage() {
     loadLeadRows(db, "approved", market.id),
     listSyncEligibleIds(db, market.id),
     getActiveTeamMember(db),
-    getDialerConfigServer(),
+    getDialerConfig(db),
   ]);
 
   const syncEligibleIds = new Set(syncEligibleList);
   const activeMember = teamState.activeMember;
+  if (!canMemberAccessPath(activeMember, "/approved")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
   const allMembers = teamState.allMembers || [];
   const perms = activeMember.permissions;
   const isOwner = activeMember.role === "OWNER";
@@ -117,9 +126,14 @@ export default async function ApprovedLeadsPage() {
         title={`${market.name} CRM Pipeline`}
         subtitle="Manage assigned callers, call status, notes, follow-up dates, and dialer exports."
         showCallerLink={perms?.callerWorkbench !== false}
-        dialerConfig={dialerConfig}
+        dialerConfig={sanitizeDialerConfigForClient(dialerConfig)}
         permissions={perms}
-        allMembers={allMembers}
+        allMembers={allMembers.map((m) =>
+          sanitizeMemberForClient(m, {
+            includeInviteToken: false,
+            includeEmail: isOwnerOrManager || m.id === activeMember.id,
+          })
+        )}
         canManageSettings={canManageSettings}
         isOwner={isOwner}
         activeActorName={activeMember.name}

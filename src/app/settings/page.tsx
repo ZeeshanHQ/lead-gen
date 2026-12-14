@@ -11,6 +11,12 @@ import {
   DEFAULT_CALENDLY_CONFIG,
   type CalendlyConfig,
 } from "@/server/domain/calendly";
+import {
+  sanitizeCalendlyConfigForClient,
+  sanitizeDialerConfigForClient,
+  sanitizeMemberForClient,
+  sanitizeSettingsForClient,
+} from "@/server/auth-guards";
 import { SettingsForm } from "./settings-form";
 
 export const dynamic = "force-dynamic";
@@ -43,14 +49,21 @@ export default async function SettingsPage() {
   return (
     <div className="space-y-5">
       <SettingsForm
-        initialSettings={settings}
+        initialSettings={sanitizeSettingsForClient(settings)}
         requirements={requirements}
-        initialMembers={allMembers}
-        activeMember={activeMember}
+        initialMembers={allMembers.map((m) =>
+          sanitizeMemberForClient(m, { includeInviteToken: false })
+        )}
+        activeMember={sanitizeMemberForClient(activeMember, { includeInviteToken: false })}
         allMarkets={allMarkets}
         activeTenantName={tenant.name}
-        initialDialerConfig={dialerConfig}
-        initialCalendlyConfig={calendlyConfig}
+        initialDialerConfig={sanitizeDialerConfigForClient(dialerConfig)}
+        initialCalendlyConfig={sanitizeCalendlyConfigForClient(calendlyConfig)}
+        secretStatus={{
+          hasDialerApiKey: Boolean(dialerConfig.apiKey),
+          hasCalendlyPat: Boolean(calendlyConfig.personalAccessToken),
+          hasCalendlyWebhookKey: Boolean(calendlyConfig.webhookSigningKey),
+        }}
       />
     </div>
   );

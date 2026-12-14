@@ -8,6 +8,8 @@ import { listTeamMembers } from "@/server/repo/team";
 import { getSetting } from "@/server/repo/settings";
 import { DEFAULT_DIALER_CONFIG, type DialerConfig } from "@/server/domain/dialer";
 import { inferOutcomeFromText, outcomeKeyFromEnum } from "@/server/domain/call-outcomes";
+import { safeCompareSecret } from "@/server/auth-guards";
+import { isSafeExternalHttpUrl } from "@/server/domain/url-safety";
 
 export const dynamic = "force-dynamic";
 
@@ -22,19 +24,18 @@ export async function OPTIONS() {
 }
 
 function isAuthorized(req: NextRequest, expectedKey: string): boolean {
-  if (!expectedKey || !expectedKey.trim()) return true;
+  const configured = (expectedKey || process.env.DIALER_API_KEY || "").trim();
+  if (!configured) return false;
   const authHeader = req.headers.get("authorization") || "";
   const apiKeyHeader = req.headers.get("x-dialer-api-key") || "";
-  const queryKey = req.nextUrl.searchParams.get("apiKey") || "";
 
   const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
     ? authHeader.slice(7).trim()
     : "";
 
   return (
-    bearerToken === expectedKey.trim() ||
-    apiKeyHeader.trim() === expectedKey.trim() ||
-    queryKey.trim() === expectedKey.trim()
+    safeCompareSecret(bearerToken, configured) ||
+    safeCompareSecret(apiKeyHeader, configured)
   );
 }
 
@@ -221,8 +222,8 @@ export async function POST(req: NextRequest) {
       const secs = body.durationSec % 60;
       metaParts.push(`Duration: ${mins > 0 ? `${mins}m ` : ""}${secs}s`);
     }
-    if (body.recordingUrl) {
-      metaParts.push(`Recording: ${body.recordingUrl}`);
+    if (body.recordingUrl && isSafeExternalHttpUrl(body.recordingUrl)) {
+      metaParts.push(`Recording: ${body.recordingUrl.trim()}`);
     }
 
     const baseNoteText =

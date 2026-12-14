@@ -1,7 +1,10 @@
 import React from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getDb } from "@/server/db/client";
 import { getActiveContext } from "@/server/repo/markets";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { loadQualificationReport, type QualifiedLeadRow } from "@/server/repo/qualification";
 import { COMPLETENESS_LABEL, resolveCompleteness } from "@/server/domain/completeness";
 import { Download, SlidersHorizontal, XCircle } from "lucide-react";
@@ -72,7 +75,13 @@ function Table({ rows }: { rows: QualifiedLeadRow[] }) {
 
 export default async function QualifiedLeadsPage() {
   const db = await getDb();
-  const { market } = await getActiveContext(db);
+  const [{ market }, { activeMember }] = await Promise.all([
+    getActiveContext(db),
+    getActiveTeamMember(db),
+  ]);
+  if (!canMemberAccessPath(activeMember, "/qualified")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
   const { leads, counts, rule, ruleName } = await loadQualificationReport(db, market.id);
   const completeness = resolveCompleteness(rule.completeness);
   const qualified = leads.filter((l) => l.tier === "QUALIFIED");

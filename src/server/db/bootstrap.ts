@@ -7,6 +7,7 @@ import type { Db } from "./client";
 import { markets, researchRules, systemSettings } from "./schema";
 import { SEEDED_MARKETS } from "../domain/markets";
 import { DEFAULT_DIALER_CONFIG } from "../domain/dialer";
+import { DEFAULT_CALENDLY_CONFIG } from "../domain/calendly";
 import { DEFAULT_CALLER_SHIFT_CONFIG } from "../domain/focus-queue";
 
 export const DEFAULT_TENANTS = [
@@ -31,12 +32,18 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   dry_run_default: true,
   actor_name: "Workspace Owner",
   auto_approval_enabled: false,
+  save_raw_snapshots: true,
+  snapshot_retention_days: 90,
+  dedupe_phone_hard: true,
+  review_sla_hours: 24,
+  default_sheet_target: "",
   tenants_registry: DEFAULT_TENANTS,
   active_tenant_id: "tenant_main",
   active_market_id: "",
   team_members_registry: [],
   active_member_id: "member_owner",
   dialer_config: DEFAULT_DIALER_CONFIG,
+  calendly_config: DEFAULT_CALENDLY_CONFIG,
   caller_shift_config: DEFAULT_CALLER_SHIFT_CONFIG,
 };
 

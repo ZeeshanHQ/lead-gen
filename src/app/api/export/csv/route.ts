@@ -2,12 +2,9 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/server/db/client";
 import { loadLeadRows } from "@/server/repo/queue";
 import { factValue } from "@/server/domain/facts";
+import { escapeCsvCellSafe } from "@/server/auth-guards";
 
-function escapeCsvCell(val: unknown): string {
-  if (val === null || val === undefined) return '""';
-  const str = String(val).replace(/"/g, '""');
-  return `"${str}"`;
-}
+const escapeCsvCell = escapeCsvCellSafe;
 
 export async function GET() {
   try {

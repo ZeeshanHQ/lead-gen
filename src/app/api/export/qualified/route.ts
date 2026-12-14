@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/server/db/client";
 import { loadQualificationReport } from "@/server/repo/qualification";
+import { escapeCsvCellSafe } from "@/server/auth-guards";
 
 export const dynamic = "force-dynamic";
 
-function cell(val: unknown): string {
-  if (val === null || val === undefined) return '""';
-  return `"${String(val).replace(/"/g, '""')}"`;
-}
+const cell = escapeCsvCellSafe;
 
 /** Downloads ONLY fully qualified leads: every required field is present by construction. */
 export async function GET() {
@@ -29,7 +27,13 @@ export async function GET() {
     const { getActiveContext } = await import("@/server/repo/markets");
     const { market } = await getActiveContext(db);
     const { leads } = await loadQualificationReport(db, market.id);
-    const qualified = leads.filter((l) => l.tier === "QUALIFIED");
+    const isOwnerOrManager =
+      activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
+    const qualified = leads.filter(
+      (l) =>
+        l.tier === "QUALIFIED" &&
+        (isOwnerOrManager || (l as any).assignedMemberId === activeMember.id)
+    );
 
     const headers = [
       "Company Name",

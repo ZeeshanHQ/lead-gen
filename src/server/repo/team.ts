@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { systemSettings } from "../db/schema";
@@ -234,7 +235,7 @@ export async function inviteTeamMember(
     ...(input.permissions || {}),
   };
 
-  const randomToken = `ast_inv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const randomToken = `ast_inv_${randomBytes(24).toString("hex")}`;
   const colorIdx = allMembers.length % AVATAR_COLORS.length;
 
   const newMember: TeamMember = {
@@ -367,7 +368,7 @@ export async function regenerateInviteToken(
   const existing = allMembers.find((m) => m.id === memberId);
   if (!existing) throw new Error("Team member not found.");
 
-  const inviteToken = `ast_inv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const inviteToken = `ast_inv_${randomBytes(24).toString("hex")}`;
   const nextList = allMembers.map((m) =>
     m.id === memberId ? { ...m, inviteToken, invitedAt: new Date().toISOString() } : m
   );
@@ -460,14 +461,10 @@ export async function getMemberByInviteToken(
 ): Promise<TeamMember | null> {
   if (!token || !token.trim()) return null;
   const clean = decodeURIComponent(token).trim();
+  if (!clean.startsWith("ast_inv_")) return null;
   const allMembers = await listTeamMembers(db);
   return (
-    allMembers.find(
-      (m) =>
-        m.inviteToken === clean ||
-        m.id === clean ||
-        m.email.toLowerCase() === clean.toLowerCase()
-    ) ?? null
+    allMembers.find((m) => Boolean(m.inviteToken) && m.inviteToken === clean) ?? null
   );
 }
 
@@ -478,10 +475,7 @@ export async function acceptTeamInvite(
   const clean = decodeURIComponent(token).trim();
   const allMembers = await listTeamMembers(db);
   const target = allMembers.find(
-    (m) =>
-      m.inviteToken === clean ||
-      m.id === clean ||
-      m.email.toLowerCase() === clean.toLowerCase()
+    (m) => Boolean(clean) && Boolean(m.inviteToken) && m.inviteToken === clean
   );
   if (!target) {
     throw new Error("This invitation link is invalid or has expired.");
@@ -540,6 +534,10 @@ export async function setupOwner(
   db: Db,
   input: { name: string; email: string }
 ): Promise<TeamMember> {
+  const { hasAnyCredentials } = await import("../auth");
+  if (await hasAnyCredentials(db)) {
+    throw new Error("Workspace Owner has already been initialized.");
+  }
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
   if (name.length < 2) throw new Error("Please enter your full name.");

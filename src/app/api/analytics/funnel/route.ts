@@ -4,6 +4,8 @@ import { getDb } from "@/server/db/client";
 import { auditLogs, companies, leadScores, meetings } from "@/server/db/schema";
 import { getActiveContext } from "@/server/repo/markets";
 import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath } from "@/server/domain/team";
+import { isMemberAllowedInMarket, requireAuthenticatedMember } from "@/server/auth-guards";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 import {
   buildCallEvents,
@@ -26,12 +28,23 @@ export async function GET(request: Request) {
     const requestedMarketId = searchParams.get("marketId");
 
     const db = await getDb();
-    const [ctx, { allMembers }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember, allMembers } = await requireAuthenticatedMember(db);
+    if (!canMemberAccessPath(activeMember, "/analytics")) {
+      return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+    }
+    const ctx = await getActiveContext(db);
 
+    const isOwnerOrManager =
+      activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
     const marketId = requestedMarketId || ctx.market.id;
+
+    if (requestedMarketId && !(await isMemberAllowedInMarket(db, activeMember, requestedMarketId))) {
+      return NextResponse.json(
+        { ok: false, error: "Forbidden: Market access denied" },
+        { status: 403 }
+      );
+    }
+    const effectiveScope = isOwnerOrManager ? scope : activeMember.id;
 
     const [companyRows, scoresRows] = await Promise.all([
       db
@@ -180,7 +193,7 @@ export async function GET(request: Request) {
       events,
       funnelMembers,
       {
-        scope,
+        scope: effectiveScope,
         timeframe,
         nowMs,
       },
@@ -191,7 +204,7 @@ export async function GET(request: Request) {
           funnelLeads,
           events,
           funnelMembers,
-          { scope, timeframe, nowMs },
+          { scope: effectiveScope, timeframe, nowMs },
           structuredMeetings
         )
       : null;

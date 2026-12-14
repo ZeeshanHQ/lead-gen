@@ -1,10 +1,14 @@
 import { isPathAllowed, parseRobotsTxt } from "../research/crawler";
+import { isSafeExternalHttpUrl } from "../domain/url-safety";
 import type { EnrichmentContext, HttpResult } from "./types";
 
 const USER_AGENT = "AstraventaResearchBot/1.0 (+https://astraventa.ai/bot; research@astraventa.ai)";
 const MAX_BYTES = 1_500_000;
 
 async function timedFetch(url: string, init: RequestInit, timeoutMs: number): Promise<Response | null> {
+  if (!isSafeExternalHttpUrl(url)) {
+    return null;
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

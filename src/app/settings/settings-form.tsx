@@ -73,6 +73,11 @@ export function SettingsForm({
   activeTenantName,
   initialDialerConfig = DEFAULT_DIALER_CONFIG,
   initialCalendlyConfig = DEFAULT_CALENDLY_CONFIG,
+  secretStatus = {
+    hasDialerApiKey: false,
+    hasCalendlyPat: false,
+    hasCalendlyWebhookKey: false,
+  },
 }: {
   initialSettings: Record<string, unknown>;
   requirements: ProviderRequirement[];
@@ -82,6 +87,11 @@ export function SettingsForm({
   activeTenantName: string;
   initialDialerConfig?: DialerConfig;
   initialCalendlyConfig?: CalendlyConfig;
+  secretStatus?: {
+    hasDialerApiKey: boolean;
+    hasCalendlyPat: boolean;
+    hasCalendlyWebhookKey: boolean;
+  };
 }) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
@@ -1363,13 +1373,22 @@ export function SettingsForm({
 
               <div>
                 <label className="block text-xs font-medium text-slate-300">
-                  Dialer API Key / Token (Optional)
+                  Dialer API Key / Token (Optional){" "}
+                  {secretStatus.hasDialerApiKey && (
+                    <span className="ml-1.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-500/30">
+                      Saved on Server
+                    </span>
+                  )}
                 </label>
                 <input
                   type="password"
                   value={dialerApiKey}
                   onChange={(e) => setDialerApiKey(e.target.value)}
-                  placeholder="Enter API key if required by your dialer..."
+                  placeholder={
+                    secretStatus.hasDialerApiKey
+                      ? "•••••••• Saved on server (leave blank to keep, or enter new key)"
+                      : "Enter API key if required by your dialer..."
+                  }
                   className="mt-1.5 w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-slate-600 focus:outline-none"
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
@@ -1657,13 +1676,22 @@ export function SettingsForm({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  Calendly Personal Access Token (API Key)
+                  Calendly Personal Access Token (API Key){" "}
+                  {secretStatus.hasCalendlyPat && (
+                    <span className="ml-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-500/30">
+                      Saved on Server
+                    </span>
+                  )}
                 </label>
                 <input
                   type="password"
                   value={calendlyPat}
                   onChange={(e) => setCalendlyPat(e.target.value)}
-                  placeholder="Paste Calendly PAT (optional for webhook/API enrichment)"
+                  placeholder={
+                    secretStatus.hasCalendlyPat
+                      ? "•••••••• Saved securely on server (leave blank to keep)"
+                      : "Paste Calendly PAT (optional for webhook/API enrichment)"
+                  }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none font-mono"
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
@@ -1673,13 +1701,22 @@ export function SettingsForm({
 
               <div>
                 <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  Webhook Signing Key (Optional)
+                  Webhook Signing Key (Optional){" "}
+                  {secretStatus.hasCalendlyWebhookKey && (
+                    <span className="ml-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-500/30">
+                      Saved on Server
+                    </span>
+                  )}
                 </label>
                 <input
                   type="password"
                   value={calendlyWebhookKey}
                   onChange={(e) => setCalendlyWebhookKey(e.target.value)}
-                  placeholder="Calendly webhook signing secret"
+                  placeholder={
+                    secretStatus.hasCalendlyWebhookKey
+                      ? "•••••••• Saved securely on server (leave blank to keep)"
+                      : "Calendly webhook signing secret"
+                  }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none font-mono"
                 />
                 <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">

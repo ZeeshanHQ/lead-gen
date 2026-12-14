@@ -6,9 +6,11 @@ import { getDb } from "@/server/db/client";
 import { sources } from "@/server/db/schema";
 import { audit } from "@/server/repo/audit";
 import { getSetting } from "@/server/repo/settings";
+import { requirePermission } from "@/server/auth-guards";
 
 export async function toggleSourceAction(sourceKey: string, enabled: boolean) {
   const db = await getDb();
+  await requirePermission(db, ["editRules", "manageTeamAndSettings"]);
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
 
   await db
@@ -30,6 +32,7 @@ export async function toggleSourceAction(sourceKey: string, enabled: boolean) {
 
 export async function configureSourceAction(sourceKey: string, formData: FormData) {
   const db = await getDb();
+  await requirePermission(db, ["editRules", "manageTeamAndSettings"]);
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
 
   const apiKey = (formData.get("apiKey") as string)?.trim() || "";

@@ -1,6 +1,9 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { getDb } from "@/server/db/client";
 import { getActiveContext } from "@/server/repo/markets";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { RuleEditor } from "./rule-editor";
 import { resolveCompleteness } from "@/server/domain/completeness";
 
@@ -8,7 +11,13 @@ export const dynamic = "force-dynamic";
 
 export default async function RulesPage() {
   const db = await getDb();
-  const { market, rule: defaultRule } = await getActiveContext(db);
+  const [{ market, rule: defaultRule }, { activeMember }] = await Promise.all([
+    getActiveContext(db),
+    getActiveTeamMember(db),
+  ]);
+  if (!canMemberAccessPath(activeMember, "/rules")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
 
   if (!defaultRule) {
     return (

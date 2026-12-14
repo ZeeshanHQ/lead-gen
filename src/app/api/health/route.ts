@@ -48,49 +48,25 @@ export async function GET() {
       listTeamMembers(handle.db),
     ]);
 
+    // Never expose DB connection details, member counts, workspace names, or env key presence publicly
     return NextResponse.json(
       {
-        ok: true,
+        ok: Boolean(ctx && members),
         status: "healthy",
         database: {
           connected: true,
           driver: handle.driver,
           latencyMs: Date.now() - startedAt,
         },
-        workspace: {
-          tenantId: ctx.tenant.id,
-          tenantName: ctx.tenant.name,
-          activeNicheId: ctx.market.id,
-          activeNicheKey: ctx.market.key,
-          activeNicheName: ctx.market.name,
-          totalNiches: ctx.allMarkets.length,
-          teamMembersCount: members.length,
-        },
-        environment: {
-          vercel: Boolean(process.env.VERCEL),
-          nodeEnv: process.env.NODE_ENV || "development",
-          hasDatabaseUrl: Boolean(process.env.DATABASE_URL),
-          hasTavilyKey: Boolean(process.env.TAVILY_API_KEY),
-          hasLlmKey: Boolean(process.env.LLM_API_KEY),
-          hasResendKey: Boolean(process.env.RESEND_API_KEY),
-        },
         timestamp: new Date().toISOString(),
       },
       { status: 200 }
     );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Database health check failed";
+  } catch {
     return NextResponse.json(
       {
         ok: false,
         status: "unhealthy",
-        error: message.split("\n")[0],
-        rootCause: rootCause(err),
-        databaseUrl: describeDatabaseUrl(),
-        environment: {
-          vercel: Boolean(process.env.VERCEL),
-          nodeEnv: process.env.NODE_ENV || "development",
-        },
         timestamp: new Date().toISOString(),
       },
       { status: 500 }

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getDb } from "@/server/db/client";
 import { saveRule, duplicateRule, reEvaluateLeadsWithRule } from "@/server/repo/rules";
 import { getActor } from "@/server/repo/settings";
+import { requirePermission } from "@/server/auth-guards";
 
 export async function updateRuleAction(
   id: string,
@@ -13,6 +14,7 @@ export async function updateRuleAction(
 ) {
   try {
     const db = await getDb();
+    await requirePermission(db, "editRules");
     const actor = await getActor(db);
     const updated = await saveRule(db, id, { name, config }, actor);
 
@@ -42,6 +44,7 @@ export async function updateRuleAction(
 export async function reEvaluateLeadsAction(id: string) {
   try {
     const db = await getDb();
+    await requirePermission(db, "editRules");
     const actor = await getActor(db);
     const result = await reEvaluateLeadsWithRule(db, id, actor);
 
@@ -61,6 +64,7 @@ export async function reEvaluateLeadsAction(id: string) {
 export async function duplicateRuleAction(id: string, newName: string) {
   try {
     const db = await getDb();
+    await requirePermission(db, "editRules");
     const actor = await getActor(db);
     const created = await duplicateRule(db, id, newName, actor);
     revalidatePath("/rules");

@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { getDb } from "@/server/db/client";
 import { getActor } from "@/server/repo/settings";
 import { getActiveTeamMember } from "@/server/repo/team";
+import { requireAuthenticatedMember } from "@/server/auth-guards";
 import {
   getActiveContext,
   switchActiveMarket,
@@ -51,6 +52,7 @@ async function setContextCookies(marketId: string, tenantId: string) {
 export async function getTenantContextAction() {
   try {
     const db = await getDb();
+    await requireAuthenticatedMember(db);
     const ctx = await getActiveContext(db);
     return {
       ok: true,
@@ -68,6 +70,7 @@ export async function getTenantContextAction() {
 export async function switchMarketAction(marketId: string) {
   try {
     const db = await getDb();
+    await requireAuthenticatedMember(db);
     const actor = await getActor(db);
     const market = await switchActiveMarket(db, marketId, actor);
     await setContextCookies(market.id, market.tenantId);

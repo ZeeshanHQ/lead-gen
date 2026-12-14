@@ -12,6 +12,7 @@
  */
 
 import * as cheerio from "cheerio";
+import { isSafeExternalHttpUrl } from "../domain/url-safety";
 
 export interface CrawlOptions {
   maxPages?: number;
@@ -157,6 +158,9 @@ async function fetchSinglePage(
 ): Promise<{ page: CrawledPage | null; error?: string }> {
   let parsedCurrent: URL;
   try {
+    if (!isSafeExternalHttpUrl(targetUrl)) {
+      return { page: null, error: "Blocked unsafe URL" };
+    }
     parsedCurrent = new URL(targetUrl);
   } catch {
     return { page: null, error: "Malformed URL" };

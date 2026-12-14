@@ -1,7 +1,10 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { getDb } from "@/server/db/client";
 import { listExclusions } from "@/server/repo/exclusions";
 import { listPendingDncSuggestions } from "@/server/repo/dnc-suggestions";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { ExclusionManager } from "./exclusion-manager";
 import { ShieldAlert } from "lucide-react";
 
@@ -9,6 +12,10 @@ export const dynamic = "force-dynamic";
 
 export default async function ExclusionsPage() {
   const db = await getDb();
+  const { activeMember } = await getActiveTeamMember(db);
+  if (!canMemberAccessPath(activeMember, "/exclusions")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
   const [exclusions, pendingDnc] = await Promise.all([
     listExclusions(db),
     listPendingDncSuggestions(db),

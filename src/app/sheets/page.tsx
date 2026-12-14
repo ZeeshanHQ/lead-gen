@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
@@ -7,6 +8,8 @@ import {
   companies,
 } from "@/server/db/schema";
 import { getActiveContext } from "@/server/repo/markets";
+import { getActiveTeamMember } from "@/server/repo/team";
+import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { DEFAULT_COLUMN_MAPPINGS } from "@/server/sheets/sync";
 import { SheetsClient } from "./sheets-client";
 
@@ -14,7 +17,13 @@ export const dynamic = "force-dynamic";
 
 export default async function SheetsPage() {
   const db = await getDb();
-  const { market } = await getActiveContext(db);
+  const [{ market }, { activeMember }] = await Promise.all([
+    getActiveContext(db),
+    getActiveTeamMember(db),
+  ]);
+  if (!canMemberAccessPath(activeMember, "/sheets")) {
+    redirect(getDefaultRouteForMember(activeMember));
+  }
 
   const [conn] = await db.select().from(googleSheetConnections).limit(1);
 

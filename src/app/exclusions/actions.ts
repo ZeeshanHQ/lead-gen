@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getDb } from "@/server/db/client";
 import { addExclusion, removeExclusion } from "@/server/repo/exclusions";
 import { getActor } from "@/server/repo/settings";
+import { requireOwnerOrManager, requirePermission } from "@/server/auth-guards";
 import {
   acceptDncSuggestion,
   dismissDncSuggestion,
@@ -15,6 +16,7 @@ import type { ExclusionKind } from "@/server/domain/rules";
 export async function addExclusionAction(kind: string, value: string, reason?: string) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const item = await addExclusion(db, { kind, value, reason }, actor);
     revalidatePath("/exclusions");
@@ -27,6 +29,7 @@ export async function addExclusionAction(kind: string, value: string, reason?: s
 export async function removeExclusionAction(id: string) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     await removeExclusion(db, id, actor);
     revalidatePath("/exclusions");
@@ -46,6 +49,7 @@ export async function listPendingDncSuggestionsAction(): Promise<{
 }> {
   try {
     const db = await getDb();
+    await requirePermission(db, ["editRules", "approveLeads", "manageTeamAndSettings"]);
     const suggestions = await listPendingDncSuggestions(db);
     return { ok: true, suggestions };
   } catch (err: any) {
@@ -62,6 +66,7 @@ export async function acceptDncSuggestionAction(
 ) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     const res = await acceptDncSuggestion(db, id, actor, overrides);
     revalidatePath("/exclusions");
@@ -79,6 +84,7 @@ export async function acceptDncSuggestionAction(
 export async function dismissDncSuggestionAction(id: string, reason?: string) {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const actor = await getActor(db);
     await dismissDncSuggestion(db, id, actor, reason);
     revalidatePath("/exclusions");

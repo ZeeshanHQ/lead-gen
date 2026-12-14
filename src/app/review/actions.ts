@@ -13,10 +13,17 @@ import { getActor } from "@/server/repo/settings";
 import { getEvidenceDrawer } from "@/server/repo/detail";
 import { setFact, clearFact, acceptSuggestion, rejectSuggestion } from "@/server/repo/facts";
 import type { FactKey, Provenance, SourceType } from "@/server/domain/facts";
+import {
+  requireAuthenticatedMember,
+  requireCompanyAccess,
+  requirePermission,
+} from "@/server/auth-guards";
 
 export async function fetchApprovalSummaryAction(companyId: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requireAuthenticatedMember(db);
+    await requireCompanyAccess(db, companyId, activeMember);
     const summary = await getApprovalSummary(db, companyId);
     return { ok: true, summary };
   } catch (err: any) {
@@ -27,6 +34,8 @@ export async function fetchApprovalSummaryAction(companyId: string) {
 export async function fetchEvidenceDrawerAction(companyId: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requireAuthenticatedMember(db);
+    await requireCompanyAccess(db, companyId, activeMember);
     const drawer = await getEvidenceDrawer(db, companyId);
     return { ok: true, drawer };
   } catch (err: any) {
@@ -41,14 +50,17 @@ export async function approveLeadAction(
 ) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "approveLeads");
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = await getActor(db);
     await approveCompany(db, companyId, { actor, note, acknowledgeUnresearched });
 
     // If auto-push to dialer on approval is enabled, dispatch the approved lead automatically
     try {
-      const { getDialerConfigServer, pushLeadsToDialerAction } = await import("@/app/caller/actions");
+      const { getDialerConfig } = await import("@/server/repo/settings");
+      const { pushLeadsToDialerAction } = await import("@/app/caller/actions");
       const { loadLeadRows } = await import("@/server/repo/queue");
-      const dialerConfig = await getDialerConfigServer();
+      const dialerConfig = await getDialerConfig(db);
       if (dialerConfig.enabled && dialerConfig.autoPushOnApprove) {
         const rows = await loadLeadRows(db, "approved");
         const matched = rows.find((r) => r.id === companyId);
@@ -87,6 +99,8 @@ export async function approveLeadAction(
 export async function rejectLeadAction(companyId: string, reason?: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "approveLeads");
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = await getActor(db);
     await rejectCompany(db, companyId, { actor, reason });
     revalidatePath("/review");
@@ -101,6 +115,8 @@ export async function rejectLeadAction(companyId: string, reason?: string) {
 export async function restoreLeadAction(companyId: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "approveLeads");
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = await getActor(db);
     await restoreCompany(db, companyId, actor);
     revalidatePath("/review");
@@ -115,6 +131,8 @@ export async function restoreLeadAction(companyId: string) {
 export async function editLeadAction(companyId: string, edit: CompanyEdit) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, ["editContacts", "approveLeads"]);
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = await getActor(db);
     const res = await editCompany(db, companyId, edit, actor);
     revalidatePath("/review");
@@ -135,6 +153,8 @@ export async function addHumanFactAction(
 ) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, ["approveLeads", "editContacts"]);
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = await getActor(db);
     const res = await setFact(db, {
       companyId,
@@ -158,6 +178,8 @@ export async function addHumanFactAction(
 export async function clearFactAction(companyId: string, field: FactKey) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, ["approveLeads", "editContacts"]);
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = await getActor(db);
     await clearFact(db, companyId, field, actor);
     revalidatePath("/review");
@@ -171,6 +193,7 @@ export async function clearFactAction(companyId: string, field: FactKey) {
 export async function acceptSuggestionAction(suggestionId: string) {
   try {
     const db = await getDb();
+    await requirePermission(db, "approveLeads");
     const actor = await getActor(db);
     await acceptSuggestion(db, suggestionId, actor);
     revalidatePath("/review");
@@ -183,6 +206,7 @@ export async function acceptSuggestionAction(suggestionId: string) {
 export async function rejectSuggestionAction(suggestionId: string) {
   try {
     const db = await getDb();
+    await requirePermission(db, "approveLeads");
     const actor = await getActor(db);
     await rejectSuggestion(db, suggestionId, actor);
     revalidatePath("/review");

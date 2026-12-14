@@ -148,6 +148,12 @@ export async function setupOwnerAction(input: {
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     const db = await getDb();
+    if (await hasAnyCredentials(db)) {
+      return {
+        ok: false,
+        error: "Workspace Owner is already initialized. Please sign in with your credentials.",
+      };
+    }
     const pwErr = validatePassword(input.password);
     if (pwErr) return { ok: false, error: pwErr };
 

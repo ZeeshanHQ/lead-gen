@@ -11,6 +11,11 @@ import {
   DEFAULT_CALENDLY_CONFIG,
   type CalendlyConfig,
 } from "@/server/domain/calendly";
+import {
+  sanitizeCalendlyConfigForClient,
+  sanitizeDialerConfigForClient,
+  sanitizeMemberForClient,
+} from "@/server/auth-guards";
 import { DEFAULT_CALLER_SHIFT_CONFIG, type CallerShiftConfig } from "@/server/domain/focus-queue";
 import { CallerClient } from "./caller-client";
 
@@ -156,14 +161,19 @@ export default async function CallerQueuePage({
       nicheName={shortNicheName}
       nicheCategory={effectiveMarket.category}
       initialCustomColumns={customColumns}
-      dialerConfig={dialerConfig}
-      calendlyConfig={calendlyConfig}
+      dialerConfig={sanitizeDialerConfigForClient(dialerConfig)}
+      calendlyConfig={sanitizeCalendlyConfigForClient(calendlyConfig)}
       initialShiftConfig={initialShiftConfig}
       activeActorName={activeMember.name}
       marketId={effectiveMarket.id}
       verticalMarkets={verticalMarkets}
-      activeMember={activeMember}
-      allMembers={allMembers}
+      activeMember={sanitizeMemberForClient(activeMember, { includeInviteToken: false })}
+      allMembers={allMembers.map((m) =>
+        sanitizeMemberForClient(m, {
+          includeInviteToken: false,
+          includeEmail: isOwnerOrManager || m.id === activeMember.id,
+        })
+      )}
       permissions={activeMember.permissions}
       initialRuleConfig={(rule?.config as any) || {}}
       canEditRules={isOwnerOrManager || Boolean(activeMember.permissions.editRules)}

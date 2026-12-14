@@ -6,6 +6,8 @@ import { listTeamMembers } from "@/server/repo/team";
 import { getSetting } from "@/server/repo/settings";
 import { DEFAULT_DIALER_CONFIG, type DialerConfig } from "@/server/domain/dialer";
 import { deriveCallStatus, STATUS_FILTER_TO_KEY } from "@/server/domain/call-outcomes";
+import { safeCompareSecret } from "@/server/auth-guards";
+import { getSessionMemberId } from "@/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -19,20 +21,19 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
 }
 
-function isAuthorized(req: NextRequest, expectedKey: string): boolean {
-  if (!expectedKey || !expectedKey.trim()) return true;
+function isAuthorizedByKey(req: NextRequest, expectedKey: string): boolean {
+  const configured = (expectedKey || process.env.DIALER_API_KEY || "").trim();
+  if (!configured) return false;
   const authHeader = req.headers.get("authorization") || "";
   const apiKeyHeader = req.headers.get("x-dialer-api-key") || "";
-  const queryKey = req.nextUrl.searchParams.get("apiKey") || "";
 
   const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
     ? authHeader.slice(7).trim()
     : "";
 
   return (
-    bearerToken === expectedKey.trim() ||
-    apiKeyHeader.trim() === expectedKey.trim() ||
-    queryKey.trim() === expectedKey.trim()
+    safeCompareSecret(bearerToken, configured) ||
+    safeCompareSecret(apiKeyHeader, configured)
   );
 }
 
@@ -55,7 +56,9 @@ export async function GET(req: NextRequest) {
       ...(savedDialer || {}),
     };
 
-    if (!isAuthorized(req, config.apiKey)) {
+    const hasKeyAccess = isAuthorizedByKey(req, config.apiKey);
+    const hasSession = Boolean(await getSessionMemberId());
+    if (!hasKeyAccess && !hasSession) {
       return NextResponse.json(
         { ok: false, error: "Unauthorized: Invalid or missing dialer API key." },
         { status: 401, headers: CORS_HEADERS }

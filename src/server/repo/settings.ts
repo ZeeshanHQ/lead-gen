@@ -1,5 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
+import { DEFAULT_DIALER_CONFIG, type DialerConfig } from "../domain/dialer";
+import { DEFAULT_CALENDLY_CONFIG, type CalendlyConfig } from "../domain/calendly";
 import { DEFAULT_SETTINGS } from "../db/bootstrap";
 import { systemSettings } from "../db/schema";
 import { audit } from "./audit";
@@ -24,6 +26,22 @@ export async function setSetting(db: Db, key: string, value: unknown, actor: str
     .values({ key, value: value as never })
     .onConflictDoUpdate({ target: systemSettings.key, set: { value: value as never, updatedAt: new Date() } });
   await audit(db, { actor, action: "settings.changed", entityType: "setting", entityId: key, oldValue: old, newValue: value });
+}
+
+export async function getDialerConfig(db: Db): Promise<DialerConfig> {
+  const saved = await getSetting<Partial<DialerConfig>>(db, "dialer_config");
+  return {
+    ...DEFAULT_DIALER_CONFIG,
+    ...(saved || {}),
+  };
+}
+
+export async function getCalendlyConfig(db: Db): Promise<CalendlyConfig> {
+  const saved = await getSetting<Partial<CalendlyConfig>>(db, "calendly_config");
+  return {
+    ...DEFAULT_CALENDLY_CONFIG,
+    ...(saved || {}),
+  };
 }
 
 export async function getStaleDays(db: Db): Promise<number> {

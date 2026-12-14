@@ -7,7 +7,14 @@ import { companies, contacts, leadScores, researchRuns, sources } from "@/server
 import { createCandidate, type CandidateInput } from "@/server/repo/companies";
 import { getActor, getSetting, setSetting } from "@/server/repo/settings";
 import { getActiveContext } from "@/server/repo/markets";
-import { getActiveTeamMember } from "@/server/repo/team";
+import {
+  isMemberAllowedInMarket,
+  requireAuthenticatedMember,
+  requireCompanyAccess,
+  requireOwnerOrManager,
+  requirePermission,
+} from "@/server/auth-guards";
+import { isSafeExternalHttpUrl } from "@/server/domain/url-safety";
 import { resolveGate, passesLeadRowGate, type LeadGate } from "@/server/domain/gate";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 import { audit } from "@/server/repo/audit";
@@ -27,10 +34,11 @@ function isCleanStagingReviewLead(
 export async function addCandidateAction(input: CandidateInput, force = false) {
   try {
     const db = await getDb();
-    const [{ market }, { activeMember }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember } = await requirePermission(db, ["discoverLeads", "editContacts"]);
+    const { market } = await getActiveContext(db);
+    if (input.website && !isSafeExternalHttpUrl(input.website.startsWith("http") ? input.website : `https://${input.website}`)) {
+      return { ok: false, error: "Invalid or unsafe website URL." };
+    }
     const actor = activeMember?.name || (await getActor(db));
     const result = await createCandidate(db, input, { actor, force, marketId: market.id });
 
@@ -62,10 +70,8 @@ export async function addCandidateAction(input: CandidateInput, force = false) {
 export async function batchUrlsAction(urls: string[]) {
   try {
     const db = await getDb();
-    const [{ market }, { activeMember }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember } = await requirePermission(db, "discoverLeads");
+    const { market } = await getActiveContext(db);
     const actor = activeMember?.name || (await getActor(db));
     const isOwnerOrManager =
       activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
@@ -74,9 +80,11 @@ export async function batchUrlsAction(urls: string[]) {
     for (const rawUrl of urls) {
       const clean = rawUrl.trim();
       if (!clean) continue;
+      const normalized = clean.startsWith("http") ? clean : `https://${clean}`;
+      if (!isSafeExternalHttpUrl(normalized)) continue;
       let initialName = `${market.name} Prospect`;
       try {
-        const u = new URL(clean.startsWith("http") ? clean : `https://${clean}`);
+        const u = new URL(normalized);
         initialName =
           u.hostname.replace(/^www\./, "").split(".")[0]?.replace(/[-_]/g, " ") || initialName;
         initialName = initialName.charAt(0).toUpperCase() + initialName.slice(1);
@@ -118,6 +126,7 @@ export async function batchUrlsAction(urls: string[]) {
 export async function getActiveRulesForDiscoveryAction() {
   try {
     const db = await getDb();
+    await requireAuthenticatedMember(db);
     const { market, rule, tenant } = await getActiveContext(db);
     return { ok: true, rule: rule.config, market, tenant };
   } catch (err: any) {
@@ -139,6 +148,7 @@ export async function runBulkDiscoveryAction(options: {
 export async function getDiscoveryProgressAction(runId: string, sinceIso?: string) {
   try {
     const db = await getDb();
+    const { activeMember } = await requirePermission(db, "discoverLeads");
     let [runRow] = await db
       .select()
       .from(researchRuns)
@@ -147,6 +157,9 @@ export async function getDiscoveryProgressAction(runId: string, sinceIso?: strin
 
     if (!runRow) {
       return { ok: false, error: "Run not found" };
+    }
+    if (runRow.marketId && !(await isMemberAllowedInMarket(db, activeMember, runRow.marketId))) {
+      return { ok: false, error: "Forbidden" };
     }
 
     const { executeQueuedBatch } = await import("@/server/research/runner");
@@ -255,10 +268,7 @@ export async function getDiscoveryProgressAction(runId: string, sinceIso?: strin
     let crmReadyCount = 0;
 
     if (isFinished && runRow.marketId) {
-      const [{ activeMember }, { rule }] = await Promise.all([
-        getActiveTeamMember(db),
-        getActiveContext(db),
-      ]);
+      const { rule } = await getActiveContext(db);
 
       const isOwnerOrManager =
         activeMember.role === "OWNER" || Boolean(activeMember.permissions?.manageTeamAndSettings);
@@ -327,6 +337,7 @@ export async function getSavedIcpPresetsAction(marketKey: string): Promise<{
 }> {
   try {
     const db = await getDb();
+    await requireAuthenticatedMember(db);
     const map =
       (await getSetting<Record<string, SavedIcpPreset[]>>(db, SAVED_PRESETS_SETTING_KEY)) || {};
     return {
@@ -345,6 +356,7 @@ export async function saveIcpPresetAction(marketKey: string, preset: SavedIcpPre
 }> {
   try {
     const db = await getDb();
+    await requirePermission(db, "discoverLeads");
     const actor = await getActor(db);
     const map =
       (await getSetting<Record<string, SavedIcpPreset[]>>(db, SAVED_PRESETS_SETTING_KEY)) || {};
@@ -368,6 +380,7 @@ export async function deleteIcpPresetAction(marketKey: string, presetId: string)
 }> {
   try {
     const db = await getDb();
+    await requirePermission(db, "discoverLeads");
     const actor = await getActor(db);
     const map =
       (await getSetting<Record<string, SavedIcpPreset[]>>(db, SAVED_PRESETS_SETTING_KEY)) || {};
@@ -419,10 +432,11 @@ export async function startLeadDiscoveryAction(
   const startedAtMs = Date.now();
   try {
     const db = await getDb();
-    const [{ market, rule: defaultRule }, { activeMember }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember } = await requirePermission(db, "discoverLeads");
+    const { market, rule: defaultRule } = await getActiveContext(db);
+    if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
+      return { ok: false, error: "Forbidden: Market access denied" };
+    }
     const actorName = activeMember?.name || (await getActor(db));
     const isOwnerOrManager =
       activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
@@ -758,10 +772,11 @@ export async function runLeadDiscoveryAction(
   const startedAtMs = Date.now();
   try {
     const db = await getDb();
-    const [{ market, rule: defaultRule }, { activeMember }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember } = await requirePermission(db, "discoverLeads");
+    const { market, rule: defaultRule } = await getActiveContext(db);
+    if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
+      return { ok: false, error: "Forbidden: Market access denied" };
+    }
     const actorName = activeMember?.name || (await getActor(db));
     const isOwnerOrManager =
       activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
@@ -1050,10 +1065,8 @@ export async function runLeadDiscoveryAction(
 export async function getLatestReviewLeadsAction() {
   try {
     const db = await getDb();
-    const [{ market, rule }, { activeMember }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember } = await requirePermission(db, ["discoverLeads", "approveLeads"]);
+    const { market, rule } = await getActiveContext(db);
     const isOwnerOrManager =
       activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
     const { loadLeadRows } = await import("@/server/repo/queue");
@@ -1090,7 +1103,8 @@ export async function quickApproveLeadAction(
 ) {
   try {
     const db = await getDb();
-    const { activeMember } = await getActiveTeamMember(db);
+    const { activeMember } = await requirePermission(db, ["approveLeads", "discoverLeads"]);
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = activeMember?.name || (await getActor(db));
     const isOwnerOrManager =
       activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
@@ -1126,10 +1140,11 @@ export async function approveAllReviewLeadsAction(options?: {
 }) {
   try {
     const db = await getDb();
-    const [{ market, rule }, { activeMember }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember } = await requirePermission(db, ["approveLeads", "discoverLeads"]);
+    const { market, rule } = await getActiveContext(db);
+    if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
+      return { ok: false, error: "Forbidden: Market access denied" };
+    }
     const actor = activeMember?.name || (await getActor(db));
     const isOwnerOrManager =
       activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
@@ -1187,7 +1202,8 @@ export async function approveAllReviewLeadsAction(options?: {
 export async function quickRejectLeadAction(companyId: string, reason?: string) {
   try {
     const db = await getDb();
-    const { activeMember } = await getActiveTeamMember(db);
+    const { activeMember } = await requirePermission(db, ["approveLeads", "discoverLeads"]);
+    await requireCompanyAccess(db, companyId, activeMember);
     const actor = activeMember?.name || (await getActor(db));
     const { rejectCompany } = await import("@/server/repo/approvals");
     await rejectCompany(db, companyId, { actor, reason: reason || "Rejected in Lead Prospector" });
@@ -1222,10 +1238,8 @@ export async function updateRuleTargetingAction(params: {
 }) {
   try {
     const db = await getDb();
-    const [{ market, rule: defaultRule }, { activeMember }] = await Promise.all([
-      getActiveContext(db),
-      getActiveTeamMember(db),
-    ]);
+    const { activeMember } = await requirePermission(db, ["editRules", "discoverLeads"]);
+    const { market, rule: defaultRule } = await getActiveContext(db);
     const actor = activeMember?.name || (await getActor(db));
     const { saveRule, reEvaluateLeadsWithRule } = await import("@/server/repo/rules");
     const cfg = defaultRule.config as any;
@@ -1346,6 +1360,7 @@ export async function saveSearchApiKeyAction(apiKey: string) {
     }
 
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const [existing] = await db
       .select()
       .from(sources)
@@ -1374,6 +1389,7 @@ export async function saveSearchApiKeyAction(apiKey: string) {
 export async function getTavilyStatusAction() {
   try {
     const db = await getDb();
+    await requirePermission(db, ["discoverLeads", "manageTeamAndSettings"]);
     const [sourceRow] = await db
       .select()
       .from(sources)
@@ -1406,6 +1422,7 @@ export async function getTavilyStatusAction() {
 export async function purgeJunkAndOptimizeStorageAction() {
   try {
     const db = await getDb();
+    await requireOwnerOrManager(db);
     const { companySourceRefs, evidence, contacts } = await import("@/server/db/schema");
     const disqualifiedRows = await db
       .select({ id: companies.id })

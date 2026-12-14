@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { and, desc, eq, ilike, inArray } from "drizzle-orm";
@@ -10,8 +11,31 @@ import {
   type CalendlyConfig,
 } from "@/server/domain/calendly";
 import { bookDiscoveryMeeting, updateMeetingOutcome } from "@/server/repo/meetings";
+import { safeCompareSecret } from "@/server/auth-guards";
 
 export const dynamic = "force-dynamic";
+
+function verifyCalendlySignature(
+  rawBody: string,
+  headerVal: string | null,
+  signingKey: string
+): boolean {
+  if (!headerVal || !signingKey) return false;
+  const parts = Object.fromEntries(
+    headerVal.split(",").map((kv) => {
+      const idx = kv.indexOf("=");
+      return idx > 0 ? [kv.slice(0, idx).trim(), kv.slice(idx + 1).trim()] : ["", ""];
+    })
+  );
+  const t = parts["t"];
+  const v1 = parts["v1"];
+  if (!t || !v1) return false;
+  // Reject stale replay signatures older than 10 minutes
+  const ts = Number(t);
+  if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 600) return false;
+  const expected = createHmac("sha256", signingKey).update(`${t}.${rawBody}`).digest("hex");
+  return safeCompareSecret(v1, expected);
+}
 
 /**
  * POST /api/calendly/webhook
@@ -21,7 +45,13 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: NextRequest) {
   try {
-    const rawBody = await req.json().catch(() => null);
+    const rawText = await req.text();
+    let rawBody: any = null;
+    try {
+      rawBody = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      rawBody = null;
+    }
     if (!rawBody || typeof rawBody !== "object") {
       return NextResponse.json({ ok: false, error: "Invalid JSON payload" }, { status: 400 });
     }
@@ -30,10 +60,27 @@ export async function POST(req: NextRequest) {
     const saved = await getSetting<Partial<CalendlyConfig>>(db, "calendly_config");
     const cfg: CalendlyConfig = { ...DEFAULT_CALENDLY_CONFIG, ...(saved || {}) };
 
-    // Optional token check if webhookSigningKey is configured and passed via ?secret=
-    const querySecret = req.nextUrl.searchParams.get("secret")?.trim();
-    if (cfg.webhookSigningKey && querySecret && querySecret !== cfg.webhookSigningKey.trim()) {
-      return NextResponse.json({ ok: false, error: "Unauthorized webhook secret" }, { status: 401 });
+    // Require configured webhookSigningKey (Calendly-Webhook-Signature HMAC OR X-Webhook-Secret)
+    const signingKey = (cfg.webhookSigningKey || process.env.CALENDLY_WEBHOOK_SIGNING_KEY || "").trim();
+    if (!signingKey) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Calendly webhook signing key is not configured. Configure it in Settings → Connected Apps to accept external webhooks.",
+        },
+        { status: 401 }
+      );
+    }
+
+    const sigHeader = req.headers.get("calendly-webhook-signature");
+    const secretHeader =
+      req.headers.get("x-webhook-secret") || req.nextUrl.searchParams.get("secret") || "";
+    const sigValid = verifyCalendlySignature(rawText, sigHeader, signingKey);
+    const secretValid = safeCompareSecret(secretHeader, signingKey);
+
+    if (!sigValid && !secretValid) {
+      return NextResponse.json({ ok: false, error: "Unauthorized webhook signature" }, { status: 401 });
     }
 
     const eventType = String(rawBody.event || "");

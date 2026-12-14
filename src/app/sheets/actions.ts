@@ -7,9 +7,11 @@ import { googleSheetConnections, googleSheetMappings } from "@/server/db/schema"
 import { syncApprovedLeads, DEFAULT_COLUMN_MAPPINGS } from "@/server/sheets/sync";
 import { audit } from "@/server/repo/audit";
 import { getSetting } from "@/server/repo/settings";
+import { requirePermission } from "@/server/auth-guards";
 
 export async function connectSheetAction(formData: FormData) {
   const db = await getDb();
+  await requirePermission(db, "exportAndSync");
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
 
   const accountId = (formData.get("accountId") as string)?.trim() || "outbound@astraventa.ai";
@@ -81,6 +83,7 @@ export async function connectSheetAction(formData: FormData) {
 
 export async function disconnectSheetAction() {
   const db = await getDb();
+  await requirePermission(db, "exportAndSync");
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
 
   await db
@@ -99,6 +102,7 @@ export async function disconnectSheetAction() {
 
 export async function triggerSyncAction(dryRun = false) {
   const db = await getDb();
+  await requirePermission(db, "exportAndSync");
   const actor = ((await getSetting(db, "actor_name")) as string) || "local-user";
   const { getActiveContext } = await import("@/server/repo/markets");
   const { market } = await getActiveContext(db);
@@ -119,6 +123,7 @@ export async function triggerSyncAction(dryRun = false) {
 export async function syncApprovedLeadsAction(options?: { actor?: string; dryRun?: boolean }) {
   try {
     const db = await getDb();
+    await requirePermission(db, "exportAndSync");
     const actor = options?.actor || ((await getSetting(db, "actor_name")) as string) || "local-user";
     const { getActiveContext } = await import("@/server/repo/markets");
     const { market } = await getActiveContext(db);
