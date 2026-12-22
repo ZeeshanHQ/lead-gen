@@ -582,13 +582,22 @@ export async function researchCompany(
     evalCompany.facts.niche_verified?.value === "NO" ||
     evalCompany.facts.casual_host_only?.value === "YES";
   const phoneRequiredByGate = activeRule?.gate?.requirePhone !== false;
+  const minScoreRequired =
+    typeof activeRule?.scoring?.minScore === "number" && Number.isFinite(activeRule.scoring.minScore)
+      ? activeRule.scoring.minScore
+      : 60;
+  const scoreBelowThreshold = scoreBreakdown.icpScore < minScoreRequired;
   const finalStatus =
     !gateResult.passed ||
     evaluation.verdict === "FAIL" ||
     isHardOffNiche ||
+    scoreBelowThreshold ||
     (phoneRequiredByGate && !verifiedNanpPhone)
       ? "DISQUALIFIED"
       : "NEEDS_REVIEW";
+  if (scoreBelowThreshold) {
+    gateResult.reasons.push(`ICP score ${scoreBreakdown.icpScore}/100 below minimum ${minScoreRequired}/100`);
+  }
   updates.status = finalStatus;
 
   const battlecard = buildColdCallerBattlecard({

@@ -279,9 +279,9 @@ export function buildQueryPlan(input: {
   return plan;
 }
 
-const JUNK_PATH = /\/(blog|news|article|articles|post|posts|guide|guides|best|top|directory|category|categories|tag|tags|compare|comparison|review|reviews|answers|questions|forum|wiki|careers|jobs)(\/|-|$)/i;
+const JUNK_PATH = /\/(blog|news|article|articles|post|posts|guide|guides|best|top|directory|category|categories|tag|tags|compare|comparison|review|reviews|answers|questions|forum|wiki|careers|jobs|sitemap|privacy-policy|terms-of-use|terms-of-service|cookie-policy|accessibility|404)(\/|-|$|\.xml)/i;
 const LISTICLE_TITLE =
-  /\b(top|best)\s+\d+|\b\d+\s+(best|top)\b|^\s*(top|best)\b|\blist of\b|\bdirectory\b|\bnear me\b|\bcompar(e|ison)\b|\bvs\.?\s|\bhow (to|much)\b|\bcost of\b|\bguide\b|\bwhat is\b|\bwhat it means\b|\bwhy (you|hire|choose)\b|\breasons to\b|\btips (for|to)\b|\bsigns (of|you)\b|\bbenefits of\b|\beverything you need\b/i;
+  /\b(top|best)\s+\d+|\b\d+\s+(best|top)\b|^\s*(top|best)\b|\blist of\b|\bdirectory\b|\bnear me\b|\bcompar(e|ison)\b|\bvs\.?\s|\bhow (to|much)\b|\bcost of\b|\bguide\b|\bwhat is\b|\bwhat it means\b|\bwhy (you|hire|choose)\b|\breasons to\b|\btips (for|to)\b|\bsigns (of|you)\b|\bbenefits of\b|\beverything you need\b|\bsitemap\s+on\b|\bcareers,?\s*perks\b/i;
 
 const HEADLINE_PATTERNS = [
   /\b(what it means|why you should|why hire|why choose|top reasons|reasons to|how to|things to know|tips for|signs you need|when to replace|is it time|pros and cons|difference between|everything you need|guide to|benefits of|reviews for|complaints about)\b/i,
@@ -294,7 +294,7 @@ function isEditorialHeadline(text: string): boolean {
 }
 
 const GENERIC_NAME =
-  /^(home|homepage|welcome|index|official site|official website|contact us|about us|contact|about|us|roster|agents|our agents|meet our agents|team members|leadership|leadership team|meet our team|reviews|realtor reviews|real estate|services|locations|staff|meet the team|our team|customer reviews|client reviews|privacy policy|terms of service|realtor|realtors|broker|brokers|listings|featured listings|search|properties|property|idx)$/i;
+  /^(home|homepage|welcome|index|official site|official website|contact us|about us|contact|about|us|roster|agents|our agents|meet our agents|team members|leadership|leadership team|meet our team|reviews|realtor reviews|real estate|services|locations|staff|meet the team|our team|customer reviews|client reviews|privacy policy|terms of service|terms of use|cookie policy|sitemap|careers|perks \+ culture|sellersbuyers|buyers and sellers|realtor|realtors|broker|brokers|listings|featured listings|search|properties|property|idx|untitled)$/i;
 
 function titleCase(s: string): string {
   return s
@@ -346,6 +346,15 @@ export function companyNameFrom(title: string | undefined, domain: string): stri
 
   // If candidate still looks like an editorial headline or listicle, fallback to domain brand
   if (isEditorialHeadline(candidate)) return fromDomain;
+
+  // Reject navigation / utility / career subpage fragments and fall back to domain brand
+  if (
+    /\b(meet\s+our\s+agents|careers,?\s*perks|sitemap\s+on|get\s+to\s+know\s+our|privacy\s+policy|terms\s+of\s+service|sellersbuyers)\b/i.test(
+      candidate
+    )
+  ) {
+    return fromDomain;
+  }
 
   // Reject URL paths (e.g. "roster/Agents"), pure cities, pure digits, generic buttons
   if (

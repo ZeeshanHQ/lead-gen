@@ -15,21 +15,10 @@ import {
   requirePermission,
 } from "@/server/auth-guards";
 import { isSafeExternalHttpUrl } from "@/server/domain/url-safety";
-import { resolveGate, passesLeadRowGate, type LeadGate } from "@/server/domain/gate";
+import { resolveGate, passesLeadRowGate, isCleanStagingReviewLead, type LeadGate } from "@/server/domain/gate";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 import { audit } from "@/server/repo/audit";
 import type { LeadRow } from "@/server/repo/queue";
-
-function isCleanStagingReviewLead(
-  lead: { status: string; assignedMemberId?: string | null; notes?: string | null },
-  postApprovalSet: Set<string>,
-  isOwnerOrManager: boolean
-): boolean {
-  if (postApprovalSet.has(lead.status)) return false;
-  if (lead.notes && /\[\d{4}-\d{2}-\d{2}/.test(lead.notes)) return false;
-  if (isOwnerOrManager && lead.assignedMemberId && lead.assignedMemberId.trim() !== "") return false;
-  return true;
-}
 
 export async function addCandidateAction(input: CandidateInput, force = false) {
   try {
@@ -500,23 +489,23 @@ export async function startLeadDiscoveryAction(
       ? options.minDoors
       : ruleConfig?.size?.minDoors ?? null;
 
-    if (
-      canEditRules &&
-      (options.cities !== undefined ||
-        (options.states && options.states.length > 0) ||
-        options.minScore !== undefined ||
-        (options.keywords && options.keywords.length > 0) ||
-        options.negativeKeywords !== undefined ||
-        options.subNiche !== undefined ||
-        options.businessType !== undefined ||
-        options.minEmployees !== undefined ||
-        options.maxEmployees !== undefined ||
-        options.minDoors !== undefined ||
-        options.targetTitles !== undefined ||
-        options.serviceOfferings !== undefined ||
-        options.gate !== undefined ||
-        options.preferredGate !== undefined)
-    ) {
+    const hasCustomInputs =
+      options.cities !== undefined ||
+      (options.states && options.states.length > 0) ||
+      options.minScore !== undefined ||
+      (options.keywords && options.keywords.length > 0) ||
+      options.negativeKeywords !== undefined ||
+      options.subNiche !== undefined ||
+      options.businessType !== undefined ||
+      options.minEmployees !== undefined ||
+      options.maxEmployees !== undefined ||
+      options.minDoors !== undefined ||
+      options.targetTitles !== undefined ||
+      options.serviceOfferings !== undefined ||
+      options.gate !== undefined ||
+      options.preferredGate !== undefined;
+
+    if (hasCustomInputs) {
       const isHvacKw =
         market.key === "hvac" ||
         keywordsToUse.some((k) =>
@@ -579,9 +568,8 @@ export async function startLeadDiscoveryAction(
       };
       ruleConfig = nextRuleConfig;
 
-      // Only persist + re-score the whole pipeline when the ICP actually changed.
-      // (Re-scoring every staged lead on every click was the main cause of the long "reload".)
-      if (JSON.stringify(nextRuleConfig) !== previousRuleJson) {
+      // Persist + re-score when user can edit rules and ICP changed
+      if (canEditRules && JSON.stringify(nextRuleConfig) !== previousRuleJson) {
         try {
           await saveRule(db, defaultRule.id, { name: defaultRule.name, config: nextRuleConfig }, actorName);
         } catch (saveErr: any) {
@@ -614,6 +602,7 @@ export async function startLeadDiscoveryAction(
       concurrency: 8,
       pagesPerCompany: 3,
       providerFilter: undefined,
+      effectiveRuleConfig: ruleConfig,
     });
 
     recordRunTelemetry(runId, {
@@ -1031,9 +1020,9 @@ export async function runLeadDiscoveryAction(
 
     const postApprovalSet = new Set<string>(POST_APPROVAL as readonly string[]);
     const qualifiedLeads = scopedRows.filter((l) => passesLeadRowGate(l, mergedGate, ruleConfig));
-    const pendingLeads = qualifiedLeads.filter((l) =>
-      isCleanStagingReviewLead(l, postApprovalSet, isOwnerOrManager)
-    );
+    const pendingLeads = qualifiedLeads
+      .filter((l) => isCleanStagingReviewLead(l, postApprovalSet, isOwnerOrManager))
+      .sort((a, b) => (b.icpScore ?? 0) - (a.icpScore ?? 0));
     const crmReadyCount = qualifiedLeads.filter((l) => postApprovalSet.has(l.status)).length;
 
     try {
@@ -1044,7 +1033,7 @@ export async function runLeadDiscoveryAction(
       // Non-blocking in non-request contexts or tests
     }
 
-    const safeLeads = JSON.parse(JSON.stringify(pendingLeads.slice(0, 100)));
+    const safeLeads = JSON.parse(JSON.stringify(pendingLeads.slice(0, 200)));
     const safeCounters = JSON.parse(JSON.stringify(enrichedCounters));
 
     return {
@@ -1080,14 +1069,14 @@ export async function getLatestReviewLeadsAction() {
 
     const postApprovalSet = new Set<string>(POST_APPROVAL as readonly string[]);
     const qualifiedLeads = scopedRows.filter((l) => passesLeadRowGate(l, activeGate, activeRuleConfig));
-    const pendingLeads = qualifiedLeads.filter((l) =>
-      isCleanStagingReviewLead(l, postApprovalSet, isOwnerOrManager)
-    );
+    const pendingLeads = qualifiedLeads
+      .filter((l) => isCleanStagingReviewLead(l, postApprovalSet, isOwnerOrManager))
+      .sort((a, b) => (b.icpScore ?? 0) - (a.icpScore ?? 0));
     const crmReadyCount = qualifiedLeads.filter((l) => postApprovalSet.has(l.status)).length;
 
     return {
       ok: true,
-      leads: pendingLeads.slice(0, 100),
+      leads: pendingLeads.slice(0, 200),
       totalCount: pendingLeads.length,
       crmReadyCount,
       gate: activeGate,
@@ -1150,13 +1139,13 @@ export async function approveAllReviewLeadsAction(options?: {
       activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
 
     const { loadLeadRows } = await import("@/server/repo/queue");
-    const { approveCompany } = await import("@/server/repo/approvals");
+    const { approveCompaniesBatch } = await import("@/server/repo/approvals");
     const activeRuleConfig = (rule.config as any) || null;
     const activeGate = resolveGate(activeRuleConfig?.gate);
 
     let eligibleIds: string[] = [];
     if (options?.leadIds && options.leadIds.length > 0) {
-      eligibleIds = options.leadIds;
+      eligibleIds = Array.from(new Set(options.leadIds));
     } else {
       const reviewRows = await loadLeadRows(db, "review", market.id);
       const postApprovalSet = new Set<string>(POST_APPROVAL as readonly string[]);
@@ -1176,24 +1165,20 @@ export async function approveAllReviewLeadsAction(options?: {
       options?.assignToMemberName ??
       (!isOwnerOrManager && activeMember.id !== "guest" ? activeMember.name : null);
 
-    let count = 0;
-    for (const companyId of eligibleIds) {
-      await approveCompany(db, companyId, {
-        actor,
-        note: "Bulk approved via Lead Prospector",
-        acknowledgeUnresearched: true,
-        assignedMemberId: targetMemberId,
-        assignedMemberName: targetMemberName,
-      });
-      count++;
-    }
+    const { approvedIds } = await approveCompaniesBatch(db, eligibleIds, {
+      actor,
+      note: "Bulk approved via Lead Prospector",
+      assignedMemberId: targetMemberId,
+      assignedMemberName: targetMemberName,
+      marketId: market.id,
+    });
 
     revalidatePath("/caller");
     revalidatePath("/discover");
     revalidatePath("/review");
     revalidatePath("/usage");
     revalidatePath("/");
-    return { ok: true, approvedCount: count };
+    return { ok: true, approvedCount: approvedIds.length, approvedIds };
   } catch (err: any) {
     return { ok: false, error: err.message || "Failed to approve leads" };
   }

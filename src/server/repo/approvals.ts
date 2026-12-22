@@ -169,6 +169,141 @@ export async function approveCompany(
   });
 }
 
+export async function approveCompaniesBatch(
+  db: Db,
+  companyIds: string[],
+  opts: {
+    actor: string;
+    note?: string | null;
+    assignedMemberId?: string | null;
+    assignedMemberName?: string | null;
+    marketId?: string | null;
+  },
+): Promise<{ approvedIds: string[] }> {
+  const uniqueIds = Array.from(new Set(companyIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return { approvedIds: [] };
+
+  const postApprovalSet = new Set<string>(POST_APPROVAL as readonly string[]);
+  const noteTrimmed = opts.note?.trim() || null;
+  const approvedIds: string[] = [];
+
+  // Process in chunks of 250 inside atomic transactions so remote DB latency stays under ~300ms
+  for (let i = 0; i < uniqueIds.length; i += 250) {
+    const chunk = uniqueIds.slice(i, i + 250);
+    await db.transaction(async (tx) => {
+      const whereCond = opts.marketId
+        ? and(inArray(companies.id, chunk), eq(companies.marketId, opts.marketId))
+        : inArray(companies.id, chunk);
+      const rows = await tx
+        .select({
+          id: companies.id,
+          name: companies.name,
+          status: companies.status,
+          assignedMemberId: companies.assignedMemberId,
+          approvedAt: companies.approvedAt,
+          approvedBy: companies.approvedBy,
+        })
+        .from(companies)
+        .where(whereCond);
+
+      if (rows.length === 0) return;
+
+      const now = new Date();
+      const canSetAssignee = opts.assignedMemberId !== undefined;
+      const toApproveUnassigned: string[] = [];
+      const toApproveKeepAssignee: string[] = [];
+      const keepActiveStatusAssignOnly: string[] = [];
+
+      const actionValues: Array<typeof approvalActions.$inferInsert> = [];
+
+      for (const c of rows) {
+        const from = (c.status || "NEEDS_REVIEW") as LifecycleStatus;
+        const alreadyPostApproval = postApprovalSet.has(from);
+        const nextStatus: LifecycleStatus =
+          alreadyPostApproval && from !== "APPROVED" ? from : "APPROVED";
+        const hasExistingAssignee = Boolean(c.assignedMemberId && c.assignedMemberId.trim() !== "");
+
+        if (nextStatus === "APPROVED") {
+          if (canSetAssignee && !hasExistingAssignee) {
+            toApproveUnassigned.push(c.id);
+          } else {
+            toApproveKeepAssignee.push(c.id);
+          }
+        } else if (canSetAssignee && !hasExistingAssignee) {
+          keepActiveStatusAssignOnly.push(c.id);
+        }
+
+        actionValues.push({
+          companyId: c.id,
+          action: "APPROVE",
+          actor: opts.actor,
+          note: noteTrimmed,
+          previousStatus: from,
+          newStatus: nextStatus,
+          snapshot: { companyId: c.id, name: c.name, status: nextStatus },
+        });
+        approvedIds.push(c.id);
+      }
+
+      if (toApproveUnassigned.length > 0) {
+        await tx
+          .update(companies)
+          .set({
+            status: "APPROVED",
+            approvedAt: now,
+            approvedBy: opts.actor,
+            assignedMemberId: opts.assignedMemberId || null,
+            assignedMemberName: opts.assignedMemberName || null,
+            updatedAt: now,
+          })
+          .where(inArray(companies.id, toApproveUnassigned));
+      }
+
+      if (toApproveKeepAssignee.length > 0) {
+        await tx
+          .update(companies)
+          .set({
+            status: "APPROVED",
+            approvedAt: now,
+            approvedBy: opts.actor,
+            updatedAt: now,
+          })
+          .where(inArray(companies.id, toApproveKeepAssignee));
+      }
+
+      if (keepActiveStatusAssignOnly.length > 0) {
+        await tx
+          .update(companies)
+          .set({
+            assignedMemberId: opts.assignedMemberId || null,
+            assignedMemberName: opts.assignedMemberName || null,
+            updatedAt: now,
+          })
+          .where(inArray(companies.id, keepActiveStatusAssignOnly));
+      }
+
+      if (actionValues.length > 0) {
+        await tx.insert(approvalActions).values(actionValues);
+        await audit(tx, {
+          actor: opts.actor,
+          action: "lead.batch_approved",
+          entityType: "company",
+          entityId: actionValues[0]!.companyId,
+          oldValue: { count: actionValues.length },
+          newValue: {
+            count: actionValues.length,
+            assignedMemberId: opts.assignedMemberId ?? null,
+            assignedMemberName: opts.assignedMemberName ?? null,
+            sampleIds: actionValues.slice(0, 10).map((a) => a.companyId),
+          },
+        });
+      }
+    });
+  }
+
+  return { approvedIds };
+}
+
 export async function rejectCompany(db: Db, companyId: string, opts: { actor: string; reason?: string | null }): Promise<void> {
   const [c] = await db.select().from(companies).where(eq(companies.id, companyId)).limit(1);
   if (!c) throw new ApprovalError("Company not found");

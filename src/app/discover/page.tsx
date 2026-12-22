@@ -5,7 +5,7 @@ import { getActiveContext } from "@/server/repo/markets";
 import { getActiveTeamMember } from "@/server/repo/team";
 import { canMemberAccessPath, getDefaultRouteForMember } from "@/server/domain/team";
 import { loadLeadRows, type LeadRow } from "@/server/repo/queue";
-import { resolveGate, passesLeadRowGate, type LeadGate } from "@/server/domain/gate";
+import { resolveGate, passesLeadRowGate, isCleanStagingReviewLead, type LeadGate } from "@/server/domain/gate";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 import { getSetting } from "@/server/repo/settings";
 import type { SavedIcpPreset } from "./actions";
@@ -81,7 +81,13 @@ export default async function DiscoverPage() {
   const approved = visibleRows.filter((l) => postApprovalSet.has(l.status));
 
   // The Discover Prospector presents leads in staging waiting for human review & approval
-  const pendingLeads = review.filter((l) => passesLeadRowGate(l, activeGate, activeRuleConfig));
+  const pendingLeads = review
+    .filter(
+      (l) =>
+        passesLeadRowGate(l, activeGate, activeRuleConfig) &&
+        isCleanStagingReviewLead(l, postApprovalSet, isOwnerOrManager)
+    )
+    .sort((a, b) => (b.icpScore ?? 0) - (a.icpScore ?? 0));
   const crmReadyCount = approved.filter((l) => passesLeadRowGate(l, activeGate, activeRuleConfig)).length;
 
   const resolvedMarket = ctx?.market || {

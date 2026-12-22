@@ -8,7 +8,7 @@ import { getActiveContext } from "@/server/repo/markets";
 import { getActiveTeamMember } from "@/server/repo/team";
 import { isMemberAllowedInMarket, requirePermission } from "@/server/auth-guards";
 import { loadLeadRows } from "@/server/repo/queue";
-import { resolveGate, passesLeadRowGate } from "@/server/domain/gate";
+import { resolveGate, passesLeadRowGate, isCleanStagingReviewLead } from "@/server/domain/gate";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 
 export const dynamic = "force-dynamic";
@@ -160,10 +160,12 @@ export async function GET(req: NextRequest) {
       const postApprovalSet = new Set<string>(POST_APPROVAL as readonly string[]);
 
       const qualifiedLeads = scopedRows.filter((l) => passesLeadRowGate(l, activeGate, activeRuleConfig));
-      const pendingLeads = qualifiedLeads.filter((l) => !postApprovalSet.has(l.status));
+      const pendingLeads = qualifiedLeads
+        .filter((l) => isCleanStagingReviewLead(l, postApprovalSet, isOwnerOrManager))
+        .sort((a, b) => (b.icpScore ?? 0) - (a.icpScore ?? 0));
       crmReadyCount = qualifiedLeads.filter((l) => postApprovalSet.has(l.status)).length;
       totalReviewCount = pendingLeads.length;
-      leads = JSON.parse(JSON.stringify(pendingLeads.slice(0, 60)));
+      leads = JSON.parse(JSON.stringify(pendingLeads.slice(0, 200)));
     }
 
     return NextResponse.json(

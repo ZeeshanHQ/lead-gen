@@ -1238,27 +1238,43 @@ export function LeadProspector({
   // Bulk Approve Selected (or All) Pending Leads into CRM: moves staged leads to CRM queue
   const handleBulkApprove = async () => {
     setBulkApproving(true);
-    const caller = allMembers.find((m) => m.id === selectedCallerId);
-    const targetIds = selectedLeadIds.size > 0 ? Array.from(selectedLeadIds) : leads.map((l) => l.id);
-    const res = await approveAllReviewLeadsAction({
-      leadIds: targetIds,
-      assignToMemberId: caller ? caller.id : null,
-      assignToMemberName: caller ? caller.name : null,
-    });
-    setBulkApproving(false);
-    if (res.ok) {
-      const count = res.approvedCount || targetIds.length;
-      setLeads((prev) => prev.filter((l) => !targetIds.includes(l.id)));
-      setSelectedLeadIds(new Set());
-      setTotalReviewCount((prev) => Math.max(0, prev - count));
-      setCrmReadyCount((prev) => prev + count);
-      setSuccessBanner(
-        caller
-          ? `Moved ${count} leads to Leads CRM assigned to ${caller.name}! Ready for dialing.`
-          : `Moved ${count} leads to Leads CRM queue! Ready for dialing.`
-      );
-    } else {
-      setErrorMsg(res.error || "Failed to approve leads");
+    setErrorMsg(null);
+    try {
+      const caller = allMembers.find((m) => m.id === selectedCallerId);
+      const isSelectedOnly = selectedLeadIds.size > 0;
+      const targetIds = isSelectedOnly ? Array.from(selectedLeadIds) : undefined;
+      const res = await approveAllReviewLeadsAction({
+        leadIds: targetIds,
+        assignToMemberId: caller ? caller.id : null,
+        assignToMemberName: caller ? caller.name : null,
+      });
+      if (res.ok) {
+        const count = res.approvedCount || 0;
+        setSelectedLeadIds(new Set());
+        const latest = await getLatestReviewLeadsAction();
+        if (latest.ok) {
+          setLeads(latest.leads as LeadItem[]);
+          setTotalReviewCount(latest.totalCount ?? 0);
+          setCrmReadyCount(latest.crmReadyCount ?? 0);
+        } else if (res.approvedIds && res.approvedIds.length > 0) {
+          const approvedSet = new Set(res.approvedIds);
+          setLeads((prev) => prev.filter((l) => !approvedSet.has(l.id)));
+          setTotalReviewCount((prev) => Math.max(0, prev - count));
+          setCrmReadyCount((prev) => prev + count);
+        }
+        setSuccessBanner(
+          caller
+            ? `Moved ${count} leads to Leads CRM assigned to ${caller.name}! Ready for outreach.`
+            : `Moved ${count} leads to Leads CRM queue! Ready for outreach.`
+        );
+        router.refresh();
+      } else {
+        setErrorMsg(res.error || "Failed to approve leads");
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Failed to approve leads. Please check connection and retry.");
+    } finally {
+      setBulkApproving(false);
     }
   };
 
@@ -2905,7 +2921,7 @@ export function LeadProspector({
                   <span>
                     {selectedLeadIds.size > 0
                       ? `Approve Selected (${selectedLeadIds.size}) & Move to CRM`
-                      : `Approve All (${leads.length}) & Move to CRM`}
+                      : `Approve All (${totalReviewCount || leads.length}) & Move to CRM`}
                   </span>
                 </button>
               </div>

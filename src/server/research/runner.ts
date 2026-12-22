@@ -32,6 +32,7 @@ export interface CreateRunOptions {
   concurrency?: number;
   pagesPerCompany?: number;
   stopOnError?: boolean;
+  effectiveRuleConfig?: RuleConfig;
 }
 
 export interface RunCounters {
@@ -89,6 +90,9 @@ export async function createResearchRun(
     marketId = def?.marketId ?? null;
     ruleConfig = (def?.config as RuleConfig) || defaultHvacRuleConfig();
   }
+  if (opts.effectiveRuleConfig) {
+    ruleConfig = opts.effectiveRuleConfig;
+  }
 
   // 2. Fallback resolve market if still null
   if (!marketId) {
@@ -116,7 +120,7 @@ export async function createResearchRun(
     providerFilter: opts.providerFilter ?? null,
   };
 
-  const initialCounters: RunCounters = {
+  const initialCounters: RunCounters & { effectiveRuleConfig?: RuleConfig } = {
     totalCandidates: 0,
     createdCompanies: 0,
     duplicatesMerged: 0,
@@ -125,6 +129,7 @@ export async function createResearchRun(
     failedJobs: 0,
     factsRecorded: 0,
     contactsDiscovered: 0,
+    ...(opts.effectiveRuleConfig ? { effectiveRuleConfig: opts.effectiveRuleConfig } : {}),
   };
 
   const [run] = await db
@@ -625,8 +630,9 @@ export async function executeQueuedBatch(
 
       let replenishDiscovered: DiscoveredCandidate[] = [];
       try {
-        let ruleConfig: RuleConfig = defaultHvacRuleConfig();
-        if (run.ruleId) {
+        const counterRule = (run.counters as any)?.effectiveRuleConfig as RuleConfig | undefined;
+        let ruleConfig: RuleConfig = counterRule || defaultHvacRuleConfig();
+        if (!counterRule && run.ruleId) {
           const [r] = await db
             .select()
             .from(researchRules)
@@ -803,8 +809,9 @@ export async function executeQueuedBatch(
     return { processed: 0, approvedCount: currentCounters.approvedCount || 0, isFinished: false };
   }
 
-  let ruleConfig: RuleConfig = defaultHvacRuleConfig();
-  if (run.ruleId) {
+  const counterRule = (run.counters as any)?.effectiveRuleConfig as RuleConfig | undefined;
+  let ruleConfig: RuleConfig = counterRule || defaultHvacRuleConfig();
+  if (!counterRule && run.ruleId) {
     const [r] = await db
       .select()
       .from(researchRules)
@@ -819,9 +826,12 @@ export async function executeQueuedBatch(
   const isProductMarketingRun =
     (ruleConfig?.discovery?.subNiche || "").toLowerCase() === "product_marketing" ||
     runActor.toLowerCase().includes("product marketing");
-  const minScoreTarget = isProductMarketingRun
-    ? Math.min(ruleConfig?.scoring?.minScore ?? 45, 50)
-    : Math.min(ruleConfig?.scoring?.minScore ?? 60, 65);
+  const minScoreTarget =
+    typeof ruleConfig?.scoring?.minScore === "number" && Number.isFinite(ruleConfig.scoring.minScore)
+      ? ruleConfig.scoring.minScore
+      : isProductMarketingRun
+      ? 45
+      : 60;
 
   let batchApproved = 0;
   let batchCompleted = 0;

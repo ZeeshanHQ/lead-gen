@@ -437,6 +437,33 @@ export function evaluateGate(gateIn: Partial<LeadGate> | null | undefined, input
   };
 }
 
+export function isJunkWebpageLeadName(name: string | null | undefined): boolean {
+  if (!name) return true;
+  const trimmed = name.trim();
+  if (trimmed.length < 2) return true;
+  if (
+    /\b(meet\s+our\s+agents|meet\s+the\s+team|team\s+members|careers,?\s*perks|perks\s*\+\s*culture|sitemap(?:\s+on\b|\s*$)|privacy\s+policy|terms\s+(?:of\s+service|of\s+use)|cookie\s+policy|accessibility\s+statement|404\s+not\s+found|page\s+not\s+found|get\s+to\s+know\s+our)\b/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+  return /^(home|homepage|welcome|index|contact\s+us|about\s+us|featured\s+listings|listings|sellersbuyers|agents|our\s+agents|roster|untitled)$/i.test(
+    trimmed
+  );
+}
+
+export function isCleanStagingReviewLead(
+  lead: { status: string; assignedMemberId?: string | null; notes?: string | null },
+  postApprovalSet: Set<string>,
+  isOwnerOrManager: boolean
+): boolean {
+  if (postApprovalSet.has(lead.status)) return false;
+  if (lead.notes && /\[\d{4}-\d{2}-\d{2}/.test(lead.notes)) return false;
+  if (isOwnerOrManager && lead.assignedMemberId && lead.assignedMemberId.trim() !== "") return false;
+  return true;
+}
+
 export function passesLeadRowGate(
   lead: {
     name?: string | null;
@@ -463,6 +490,27 @@ export function passesLeadRowGate(
 ): boolean {
   if (!lead || !gate) return true;
   if (lead.status === "DISQUALIFIED" || lead.status === "REJECTED") return false;
+
+  const isPostApproval = Boolean(
+    lead.status &&
+      ["APPROVED", "SYNCED", "CALLING", "CONNECTED", "PAIN_FOUND", "MEETING_BOOKED", "QUALIFIED", "NURTURE", "LOST"].includes(
+        lead.status
+      )
+  );
+  if (!isPostApproval) {
+    if (isJunkWebpageLeadName(lead.name)) return false;
+    const rawMinScore = ruleConfig?.scoring?.minScore;
+    if (
+      typeof rawMinScore === "number" &&
+      Number.isFinite(rawMinScore) &&
+      rawMinScore > 0 &&
+      typeof lead.icpScore === "number" &&
+      Number.isFinite(lead.icpScore) &&
+      lead.icpScore < rawMinScore
+    ) {
+      return false;
+    }
+  }
 
   const f: Record<string, any> = lead.facts || {};
   const fv = (k: string): string => {
