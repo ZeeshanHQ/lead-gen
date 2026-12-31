@@ -26,6 +26,7 @@ import {
   type InstantlyAccount,
   type InstantlyCampaign,
 } from "../integrations/instantly";
+import { verifyEmailDeliverability } from "../integrations/millionverifier";
 
 export function classifyReplySentiment(
   rawText: string,
@@ -583,6 +584,11 @@ export async function enrollVerifiedMarketLeads(
 
   for (const item of toEnroll) {
     const cleanEmail = item.email!.trim().toLowerCase();
+    const mv = await verifyEmailDeliverability(cleanEmail);
+    if (mv.checked && !mv.deliverable) {
+      skippedCount++;
+      continue;
+    }
     const parts = (item.contactName || "").trim().split(/\s+/);
     const firstName = parts[0] || undefined;
     const lastName = parts.length > 1 ? parts.slice(1).join(" ") : undefined;
@@ -706,6 +712,8 @@ export async function enrollSingleLeadIfNicheHasActiveCampaign(
   if (!validContact?.email) return false;
 
   const cleanEmail = validContact.email.trim().toLowerCase();
+  const mv = await verifyEmailDeliverability(cleanEmail);
+  if (mv.checked && !mv.deliverable) return false;
   const [alreadyEnrolled] = await db
     .select({ id: emailSequenceEnrollments.id })
     .from(emailSequenceEnrollments)
