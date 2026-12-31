@@ -47,6 +47,7 @@ import {
   LogOut,
   TrendingUp,
   Maximize2,
+  Mail,
 } from "lucide-react";
 
 interface AppShellProps {
@@ -461,6 +462,12 @@ function AppShellInner({
           icon: TrendingUp,
           perm: "manageTeamAndSettings",
         },
+        {
+          href: "/email",
+          label: "Email & Replies",
+          icon: Mail,
+          perm: "emailAutomation",
+        },
       ],
     },
     {
@@ -490,6 +497,9 @@ function AppShellInner({
         if (item.ownerOnly) return isOwner;
         if (item.analyticsOnly) return canViewSalesAnalytics(liveMember);
         if (item.alwaysVisible) return true;
+        if (item.perm === "emailAutomation") {
+          return isOwner || Boolean(liveMember?.permissions.emailAutomation || liveMember?.permissions.manageTeamAndSettings);
+        }
         return isOwner || (item.perm ? Boolean(liveMember?.permissions[item.perm]) : false);
       }),
     }))

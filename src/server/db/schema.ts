@@ -454,10 +454,17 @@ export const emailActivities = pgTable(
     repliedAt: tz("replied_at"),
     actor: text("actor").notNull(),
     replyText: text("reply_text"),
+    campaignId: uuid("campaign_id"),
+    enrollmentId: uuid("enrollment_id"),
+    instantlyEmailId: text("instantly_email_id"),
+    direction: text("direction").notNull().default("OUTBOUND"),
+    clickCount: integer("click_count").notNull().default(0),
+    sentiment: text("sentiment"),
   },
   (t) => [
     index("email_activities_company_idx").on(t.companyId),
     index("email_activities_sent_at_idx").on(t.sentAt),
+    index("email_activities_instantly_email_idx").on(t.instantlyEmailId),
   ],
 );
 
@@ -542,6 +549,107 @@ export const dealStageEnum = [
   "CLOSED_LOST",
 ] as const;
 export type DealStage = (typeof dealStageEnum)[number];
+
+export const enrollmentStatusEnum = [
+  "QUEUED",
+  "ACTIVE",
+  "PAUSED_REPLIED",
+  "BOOKED",
+  "BOUNCED",
+  "UNSUBSCRIBED",
+  "COMPLETED",
+] as const;
+export type EnrollmentStatus = (typeof enrollmentStatusEnum)[number];
+
+export const replySentimentEnum = [
+  "NONE",
+  "POSITIVE",
+  "QUESTION",
+  "NOT_NOW",
+  "UNSUBSCRIBE",
+  "BOUNCE",
+] as const;
+export type ReplySentiment = (typeof replySentimentEnum)[number];
+
+/**
+ * Multi-Tenant Niche Email Campaigns (mapped 1:1 / many:1 per market_id + Instantly campaign UUID)
+ * Tracks Hormozi Offer Angles, Lead Magnets, and aggregate campaign stats.
+ */
+export const emailCampaigns = pgTable(
+  "email_campaigns",
+  {
+    ...common("ACTIVE"), // ACTIVE | PAUSED | ARCHIVED
+    marketId: uuid("market_id")
+      .notNull()
+      .references(() => markets.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    instantlyCampaignId: text("instantly_campaign_id").notNull(),
+    offerAngle: text("offer_angle"),
+    leadMagnet: text("lead_magnet"),
+    dailyLimit: integer("daily_limit").notNull().default(30),
+    sentCount: integer("sent_count").notNull().default(0),
+    openCount: integer("open_count").notNull().default(0),
+    replyCount: integer("reply_count").notNull().default(0),
+    positiveReplyCount: integer("positive_reply_count").notNull().default(0),
+    bounceCount: integer("bounce_count").notNull().default(0),
+    lastSyncedAt: tz("last_synced_at"),
+    createdBy: text("created_by").notNull().default("Workspace Owner"),
+    config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [
+    index("email_campaigns_market_idx").on(t.marketId),
+    uniqueIndex("email_campaigns_instantly_uq").on(t.instantlyCampaignId),
+  ],
+);
+
+/**
+ * Lead Sequence State Machine (strictly isolated by market_id & company_id).
+ * Automatically pauses on ANY prospect reply, Calendly booking, or DNC/unsubscribe.
+ */
+export const emailSequenceEnrollments = pgTable(
+  "email_sequence_enrollments",
+  {
+    ...common("QUEUED"), // QUEUED | ACTIVE | PAUSED_REPLIED | BOOKED | BOUNCED | UNSUBSCRIBED | COMPLETED
+    marketId: uuid("market_id")
+      .notNull()
+      .references(() => markets.id, { onDelete: "cascade" }),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
+    campaignId: uuid("campaign_id")
+      .notNull()
+      .references(() => emailCampaigns.id, { onDelete: "cascade" }),
+    instantlyCampaignId: text("instantly_campaign_id").notNull(),
+    instantlyLeadId: text("instantly_lead_id"),
+    recipientEmail: text("recipient_email").notNull(),
+    recipientName: text("recipient_name"),
+    offerAngle: text("offer_angle"),
+    enrolledBy: text("enrolled_by").notNull(),
+    enrolledAt: tz("enrolled_at").notNull().defaultNow(),
+    lastEventAt: tz("last_event_at"),
+    pausedAt: tz("paused_at"),
+    pauseReason: text("pause_reason"),
+    openCount: integer("open_count").notNull().default(0),
+    clickCount: integer("click_count").notNull().default(0),
+    replySentiment: text("reply_sentiment").notNull().default("NONE"),
+    replyPreview: text("reply_preview"),
+    replyEmailId: text("reply_email_id"),
+    replyAccount: text("reply_account"),
+    replySubject: text("reply_subject"),
+    needsOwnerReply: boolean("needs_owner_reply").notNull().default(false),
+    humanRepliedAt: tz("human_replied_at"),
+    humanRepliedBy: text("human_replied_by"),
+    isHotBoosted: boolean("is_hot_boosted").notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex("email_seq_campaign_email_uq").on(t.campaignId, t.recipientEmail),
+    index("email_seq_market_idx").on(t.marketId),
+    index("email_seq_company_idx").on(t.companyId),
+    index("email_seq_status_idx").on(t.status),
+    index("email_seq_hot_reply_idx").on(t.needsOwnerReply),
+  ],
+);
 
 
 

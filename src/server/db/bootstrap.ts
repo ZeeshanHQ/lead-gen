@@ -60,7 +60,7 @@ export async function bootstrap(db: Db): Promise<void> {
       .where(eq(systemSettings.key, "schema_version"))
       .limit(1);
 
-    if (version?.value === "phases_1_6") {
+    if (version?.value === "phases_1_7") {
       bootstrappedInProcess = true;
       return;
     }
@@ -215,6 +215,83 @@ export async function bootstrap(db: Db): Promise<void> {
     await db.execute(sql`UPDATE "companies" SET "deal_stage" = 'CLOSED_LOST' WHERE "status" = 'LOST' AND ("notes" ILIKE '%Meeting Booked%' OR "id" IN (SELECT "company_id" FROM "meetings"));`);
   } catch {}
 
+  // Phase 7: Instantly multi-tenant email campaigns & sequence state machine
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "email_campaigns" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+        "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+        "last_verified_at" timestamp with time zone,
+        "status" text DEFAULT 'ACTIVE' NOT NULL,
+        "market_id" uuid NOT NULL REFERENCES "markets"("id") ON DELETE CASCADE,
+        "name" text NOT NULL,
+        "instantly_campaign_id" text NOT NULL,
+        "offer_angle" text,
+        "lead_magnet" text,
+        "daily_limit" integer DEFAULT 30 NOT NULL,
+        "sent_count" integer DEFAULT 0 NOT NULL,
+        "open_count" integer DEFAULT 0 NOT NULL,
+        "reply_count" integer DEFAULT 0 NOT NULL,
+        "positive_reply_count" integer DEFAULT 0 NOT NULL,
+        "bounce_count" integer DEFAULT 0 NOT NULL,
+        "last_synced_at" timestamp with time zone,
+        "created_by" text DEFAULT 'Workspace Owner' NOT NULL,
+        "config" jsonb DEFAULT '{}'::jsonb NOT NULL
+      );
+    `);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS "email_campaigns_market_idx" ON "email_campaigns" ("market_id");`);
+    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "email_campaigns_instantly_uq" ON "email_campaigns" ("instantly_campaign_id");`);
+
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "email_sequence_enrollments" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+        "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+        "last_verified_at" timestamp with time zone,
+        "status" text DEFAULT 'QUEUED' NOT NULL,
+        "market_id" uuid NOT NULL REFERENCES "markets"("id") ON DELETE CASCADE,
+        "company_id" uuid NOT NULL REFERENCES "companies"("id") ON DELETE CASCADE,
+        "contact_id" uuid REFERENCES "contacts"("id") ON DELETE SET NULL,
+        "campaign_id" uuid NOT NULL REFERENCES "email_campaigns"("id") ON DELETE CASCADE,
+        "instantly_campaign_id" text NOT NULL,
+        "instantly_lead_id" text,
+        "recipient_email" text NOT NULL,
+        "recipient_name" text,
+        "offer_angle" text,
+        "enrolled_by" text NOT NULL,
+        "enrolled_at" timestamp with time zone DEFAULT now() NOT NULL,
+        "last_event_at" timestamp with time zone,
+        "paused_at" timestamp with time zone,
+        "pause_reason" text,
+        "open_count" integer DEFAULT 0 NOT NULL,
+        "click_count" integer DEFAULT 0 NOT NULL,
+        "reply_sentiment" text DEFAULT 'NONE' NOT NULL,
+        "reply_preview" text,
+        "reply_email_id" text,
+        "reply_account" text,
+        "reply_subject" text,
+        "needs_owner_reply" boolean DEFAULT false NOT NULL,
+        "human_replied_at" timestamp with time zone,
+        "human_replied_by" text,
+        "is_hot_boosted" boolean DEFAULT false NOT NULL
+      );
+    `);
+    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "email_seq_campaign_email_uq" ON "email_sequence_enrollments" ("campaign_id", "recipient_email");`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS "email_seq_market_idx" ON "email_sequence_enrollments" ("market_id");`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS "email_seq_company_idx" ON "email_sequence_enrollments" ("company_id");`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS "email_seq_status_idx" ON "email_sequence_enrollments" ("status");`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS "email_seq_hot_reply_idx" ON "email_sequence_enrollments" ("needs_owner_reply");`);
+
+    await db.execute(sql`ALTER TABLE "email_activities" ADD COLUMN IF NOT EXISTS "campaign_id" uuid;`);
+    await db.execute(sql`ALTER TABLE "email_activities" ADD COLUMN IF NOT EXISTS "enrollment_id" uuid;`);
+    await db.execute(sql`ALTER TABLE "email_activities" ADD COLUMN IF NOT EXISTS "instantly_email_id" text;`);
+    await db.execute(sql`ALTER TABLE "email_activities" ADD COLUMN IF NOT EXISTS "direction" text DEFAULT 'OUTBOUND' NOT NULL;`);
+    await db.execute(sql`ALTER TABLE "email_activities" ADD COLUMN IF NOT EXISTS "click_count" integer DEFAULT 0 NOT NULL;`);
+    await db.execute(sql`ALTER TABLE "email_activities" ADD COLUMN IF NOT EXISTS "sentiment" text;`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS "email_activities_instantly_email_idx" ON "email_activities" ("instantly_email_id");`);
+  } catch {}
+
   // 3. Ensure Row-Level Security (RLS) is enabled on all public tables (Supabase Security Advisor)
   try {
     const tablesRes = (await db.execute(sql`
@@ -246,8 +323,8 @@ export async function bootstrap(db: Db): Promise<void> {
 
   await db
     .insert(systemSettings)
-    .values({ key: "schema_version", value: "phases_1_6" })
-    .onConflictDoUpdate({ target: systemSettings.key, set: { value: "phases_1_6" } });
+    .values({ key: "schema_version", value: "phases_1_7" })
+    .onConflictDoUpdate({ target: systemSettings.key, set: { value: "phases_1_7" } });
 
   bootstrappedInProcess = true;
 }

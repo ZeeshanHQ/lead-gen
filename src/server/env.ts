@@ -44,6 +44,12 @@ const envSchema = z.object({
   RESEND_API_KEY: optionalString,
   EMAIL_FROM: optionalString,
 
+  INSTANTLY_API_KEY: optionalString,
+  INSTANTLY_SYNC_SECRET: optionalString,
+  INSTANTLY_WEBHOOK_SECRET: optionalString,
+  APOLLO_API_KEY: optionalString,
+  MILLIONVERIFIER_API_KEY: optionalString,
+
   MAX_RUN_COST: z.preprocess(emptyToUndefined, z.coerce.number().nonnegative().default(5)),
   MAX_REQUESTS_RUN: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(500)),
 });

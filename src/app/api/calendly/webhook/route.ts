@@ -11,6 +11,7 @@ import {
   type CalendlyConfig,
 } from "@/server/domain/calendly";
 import { bookDiscoveryMeeting, updateMeetingOutcome } from "@/server/repo/meetings";
+import { pauseLeadSequencesByCompanyOrEmail } from "@/server/repo/email-automation";
 import { safeCompareSecret } from "@/server/auth-guards";
 
 export const dynamic = "force-dynamic";
@@ -148,7 +149,16 @@ export async function POST(req: NextRequest) {
         sendConfirmationEmail: false,
       });
 
+      await pauseLeadSequencesByCompanyOrEmail(db, {
+        companyId,
+        email: inviteeEmail || null,
+        reason: "booked",
+        note: "Auto-stopped on Calendly booking",
+        actor: "Calendly Sync",
+      }).catch(() => 0);
+
       revalidatePath("/caller");
+      revalidatePath("/email");
       revalidatePath("/pipeline");
       revalidatePath("/analytics");
       revalidatePath("/admin/monitor");
@@ -179,7 +189,16 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      await pauseLeadSequencesByCompanyOrEmail(db, {
+        companyId,
+        email: inviteeEmail || null,
+        reason: "booked",
+        note: "Auto-stopped on Calendly booking",
+        actor: "Calendly Sync",
+      }).catch(() => 0);
+
       revalidatePath("/caller");
+      revalidatePath("/email");
       revalidatePath("/pipeline");
       revalidatePath("/analytics");
       revalidatePath("/admin/monitor");

@@ -14,6 +14,8 @@ export interface TeamPermissions {
   manageTeamAndSettings: boolean;
   /** Email-first outreach mode — hides dialer/Focus Cockpit, shows email compose as primary action */
   emailOutreach?: boolean;
+  /** Access to Instantly multi-tenant email automation & Hot Replies inbox (/email) */
+  emailAutomation?: boolean;
 }
 
 export type PermissionKey = keyof TeamPermissions;
@@ -208,6 +210,13 @@ export const PERMISSION_DEFINITIONS: Array<{
     category: "Setup & Admin",
   },
   {
+    key: "emailAutomation",
+    label: "Email Campaigns & Hot Replies (/email)",
+    shortLabel: "Email Engine",
+    description: "Manage niche-isolated Instantly email sequences, push leads, and answer Hot Replies.",
+    category: "Setup & Admin",
+  },
+  {
     key: "manageTeamAndSettings",
     label: "Team & Settings (/settings)",
     shortLabel: "Team & Settings",
@@ -233,6 +242,7 @@ export const ROLE_PRESETS: Record<TeamRole, RolePresetMeta> = {
       exportAndSync: true,
       manageNiches: true,
       manageTeamAndSettings: true,
+      emailAutomation: true,
     },
   },
   ADMIN: {
@@ -251,6 +261,7 @@ export const ROLE_PRESETS: Record<TeamRole, RolePresetMeta> = {
       exportAndSync: false,
       manageNiches: true,
       manageTeamAndSettings: true,
+      emailAutomation: true,
     },
   },
   REVIEWER: {
@@ -370,6 +381,9 @@ export function canMemberAccessPath(member: TeamMember | null | undefined, pathn
   }
   if (pathname.startsWith("/analytics")) {
     return canViewSalesAnalytics(member);
+  }
+  if (pathname.startsWith("/email")) {
+    return Boolean(member.permissions.manageTeamAndSettings || member.permissions.emailAutomation);
   }
   if (pathname.startsWith("/pipeline")) {
     return Boolean(member.permissions.manageTeamAndSettings);
