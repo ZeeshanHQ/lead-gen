@@ -13,6 +13,8 @@ const PUBLIC_PREFIXES = [
   "/api/health",
   "/api/dialer/webhook",
   "/api/calendly/webhook",
+  "/api/instantly/sync",
+  "/api/instantly/webhook",
 ];
 
 export async function proxy(request: NextRequest) {
