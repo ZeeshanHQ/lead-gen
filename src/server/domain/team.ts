@@ -261,7 +261,6 @@ export const ROLE_PRESETS: Record<TeamRole, RolePresetMeta> = {
       exportAndSync: false,
       manageNiches: true,
       manageTeamAndSettings: true,
-      emailAutomation: true,
     },
   },
   REVIEWER: {
@@ -383,7 +382,7 @@ export function canMemberAccessPath(member: TeamMember | null | undefined, pathn
     return canViewSalesAnalytics(member);
   }
   if (pathname.startsWith("/email")) {
-    return Boolean(member.permissions.manageTeamAndSettings || member.permissions.emailAutomation);
+    return Boolean(member.permissions.emailAutomation);
   }
   if (pathname.startsWith("/pipeline")) {
     return Boolean(member.permissions.manageTeamAndSettings);

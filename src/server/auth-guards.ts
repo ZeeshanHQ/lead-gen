@@ -37,6 +37,22 @@ export async function requireOwnerOrManager(db: Db): Promise<{
   return ctx;
 }
 
+/**
+ * Email automation (Instantly campaigns, Hot Replies, API-backed sends) is OWNER-ONLY by default.
+ * Any other member needs the explicit `emailAutomation` permission granted by the Owner.
+ */
+export async function requireEmailAccess(db: Db): Promise<{
+  activeMember: TeamMember;
+  allMembers: TeamMember[];
+}> {
+  const ctx = await requireAuthenticatedMember(db);
+  const m = ctx.activeMember;
+  if (m.role !== "OWNER" && !m.permissions.emailAutomation) {
+    throw new Error("Forbidden: Email automation is restricted to the Workspace Owner.");
+  }
+  return ctx;
+}
+
 export async function requirePermission(
   db: Db,
   perms: PermissionKey | PermissionKey[]

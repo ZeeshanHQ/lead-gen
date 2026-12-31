@@ -93,8 +93,13 @@ function extractPlainEmailText(body: unknown, preview?: string | null): string {
   return (preview || "").trim();
 }
 
-export async function getEmailCommandCenterData(db: Db, marketId: string) {
+export async function getEmailCommandCenterData(
+  db: Db,
+  marketId: string,
+  opts: { remote?: boolean } = {}
+) {
   const configured = isInstantlyConfigured();
+  const fetchRemote = configured && opts.remote !== false;
 
   const [dbCampaigns, enrollments, marketRow, allExclusions] = await Promise.all([
     db
@@ -125,7 +130,7 @@ export async function getEmailCommandCenterData(db: Db, marketId: string) {
   let remoteCampaigns: InstantlyCampaign[] = [];
   let remoteError: string | null = null;
 
-  if (configured) {
+  if (fetchRemote) {
     try {
       const [accRes, campRes] = await Promise.allSettled([
         listInstantlyAccounts(50),
@@ -199,6 +204,175 @@ export async function getEmailCommandCenterData(db: Db, marketId: string) {
       companyStatus: row.companyStatus,
     })),
     enrollableCount: enrollableCompanyIds.size,
+  };
+}
+
+export async function getEmailHotReplyCount(db: Db, marketId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(emailSequenceEnrollments)
+    .where(
+      and(
+        eq(emailSequenceEnrollments.marketId, marketId),
+        eq(emailSequenceEnrollments.needsOwnerReply, true)
+      )
+    );
+  return Number(row?.n ?? 0);
+}
+
+export interface EmailAnalytics {
+  totals: {
+    campaigns: number;
+    enrolled: number;
+    sent: number;
+    opens: number;
+    replies: number;
+    positive: number;
+    bounces: number;
+    booked: number;
+    unsubscribed: number;
+    hotBoosted: number;
+    humanReplied: number;
+    awaitingHuman: number;
+  };
+  statusCounts: Array<{ status: string; count: number }>;
+  sentimentCounts: Array<{ sentiment: string; count: number }>;
+  angles: Array<{
+    angle: string;
+    enrolled: number;
+    replied: number;
+    positive: number;
+    booked: number;
+  }>;
+  campaigns: Array<{
+    id: string;
+    name: string;
+    status: string;
+    offerAngle: string | null;
+    sent: number;
+    opens: number;
+    replies: number;
+    positive: number;
+    bounces: number;
+  }>;
+  daily: Array<{ day: string; outbound: number; inbound: number }>;
+}
+
+/** Zero-hallucination email analytics: every number comes from the database for the active niche. */
+export async function getEmailAnalytics(db: Db, marketId: string): Promise<EmailAnalytics> {
+  const [campaignRows, statusRows, sentimentRows, angleRows, totalsRow, dailyRows] = await Promise.all([
+    db.select().from(emailCampaigns).where(eq(emailCampaigns.marketId, marketId)),
+    db
+      .select({ status: emailSequenceEnrollments.status, count: sql<number>`count(*)::int` })
+      .from(emailSequenceEnrollments)
+      .where(eq(emailSequenceEnrollments.marketId, marketId))
+      .groupBy(emailSequenceEnrollments.status),
+    db
+      .select({
+        sentiment: emailSequenceEnrollments.replySentiment,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(emailSequenceEnrollments)
+      .where(
+        and(
+          eq(emailSequenceEnrollments.marketId, marketId),
+          sql`${emailSequenceEnrollments.replySentiment} <> 'NONE'`
+        )
+      )
+      .groupBy(emailSequenceEnrollments.replySentiment),
+    db
+      .select({
+        angle: sql<string>`coalesce(nullif(${emailSequenceEnrollments.offerAngle}, ''), 'Default Angle')`,
+        enrolled: sql<number>`count(*)::int`,
+        replied: sql<number>`count(*) filter (where ${emailSequenceEnrollments.replySentiment} <> 'NONE')::int`,
+        positive: sql<number>`count(*) filter (where ${emailSequenceEnrollments.replySentiment} in ('POSITIVE','QUESTION'))::int`,
+        booked: sql<number>`count(*) filter (where ${emailSequenceEnrollments.status} = 'BOOKED')::int`,
+      })
+      .from(emailSequenceEnrollments)
+      .where(eq(emailSequenceEnrollments.marketId, marketId))
+      .groupBy(sql`coalesce(nullif(${emailSequenceEnrollments.offerAngle}, ''), 'Default Angle')`),
+    db
+      .select({
+        enrolled: sql<number>`count(*)::int`,
+        hotBoosted: sql<number>`count(*) filter (where ${emailSequenceEnrollments.isHotBoosted})::int`,
+        humanReplied: sql<number>`count(*) filter (where ${emailSequenceEnrollments.humanRepliedAt} is not null)::int`,
+        awaitingHuman: sql<number>`count(*) filter (where ${emailSequenceEnrollments.needsOwnerReply})::int`,
+      })
+      .from(emailSequenceEnrollments)
+      .where(eq(emailSequenceEnrollments.marketId, marketId)),
+    db.execute(sql`
+      SELECT to_char(date_trunc('day', ea.created_at), 'YYYY-MM-DD') AS day,
+             count(*) FILTER (WHERE ea.direction = 'OUTBOUND')::int AS outbound,
+             count(*) FILTER (WHERE ea.direction = 'INBOUND')::int AS inbound
+      FROM email_activities ea
+      JOIN email_campaigns ec ON ec.id = ea.campaign_id
+      WHERE ec.market_id = ${marketId}
+        AND ea.created_at >= now() - interval '14 days'
+      GROUP BY 1
+      ORDER BY 1
+    `),
+  ]);
+
+  const statusCounts = statusRows.map((r) => ({ status: r.status, count: Number(r.count) }));
+  const countOf = (s: string) => statusCounts.find((x) => x.status === s)?.count ?? 0;
+  const sentimentCounts = sentimentRows.map((r) => ({
+    sentiment: r.sentiment,
+    count: Number(r.count),
+  }));
+  const sentOf = (s: string) => sentimentCounts.find((x) => x.sentiment === s)?.count ?? 0;
+  const t = totalsRow[0];
+
+  const rawDaily = ((dailyRows as any)?.rows ?? dailyRows ?? []) as Array<{
+    day: string;
+    outbound: number;
+    inbound: number;
+  }>;
+  const dailyMap = new Map(rawDaily.map((r) => [r.day, r]));
+  const daily: EmailAnalytics["daily"] = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10);
+    const hit = dailyMap.get(d);
+    daily.push({ day: d, outbound: Number(hit?.outbound ?? 0), inbound: Number(hit?.inbound ?? 0) });
+  }
+
+  return {
+    totals: {
+      campaigns: campaignRows.length,
+      enrolled: Number(t?.enrolled ?? 0),
+      sent: campaignRows.reduce((a, c) => a + c.sentCount, 0),
+      opens: campaignRows.reduce((a, c) => a + c.openCount, 0),
+      replies: campaignRows.reduce((a, c) => a + c.replyCount, 0),
+      positive: sentOf("POSITIVE") + sentOf("QUESTION"),
+      bounces: campaignRows.reduce((a, c) => a + c.bounceCount, 0),
+      booked: countOf("BOOKED"),
+      unsubscribed: countOf("UNSUBSCRIBED"),
+      hotBoosted: Number(t?.hotBoosted ?? 0),
+      humanReplied: Number(t?.humanReplied ?? 0),
+      awaitingHuman: Number(t?.awaitingHuman ?? 0),
+    },
+    statusCounts,
+    sentimentCounts,
+    angles: angleRows
+      .map((r) => ({
+        angle: r.angle,
+        enrolled: Number(r.enrolled),
+        replied: Number(r.replied),
+        positive: Number(r.positive),
+        booked: Number(r.booked),
+      }))
+      .sort((a, b) => b.positive - a.positive || b.enrolled - a.enrolled),
+    campaigns: campaignRows.map((c) => ({
+      id: c.id,
+      name: c.name,
+      status: c.status,
+      offerAngle: c.offerAngle,
+      sent: c.sentCount,
+      opens: c.openCount,
+      replies: c.replyCount,
+      positive: c.positiveReplyCount,
+      bounces: c.bounceCount,
+    })),
+    daily,
   };
 }
 

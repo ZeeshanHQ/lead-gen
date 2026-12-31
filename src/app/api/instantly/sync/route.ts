@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/server/db/client";
-import { requirePermission, safeCompareSecret } from "@/server/auth-guards";
+import { requireEmailAccess, safeCompareSecret } from "@/server/auth-guards";
 import { syncInstantlyWorkspaceState } from "@/server/repo/email-automation";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ async function authorizeSync(req: NextRequest, db: Awaited<ReturnType<typeof get
     return { actor: "Instantly Sync Cron" };
   }
 
-  const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "emailAutomation"]);
+  const { activeMember } = await requireEmailAccess(db);
   return { actor: activeMember.name || "Workspace Owner" };
 }
 

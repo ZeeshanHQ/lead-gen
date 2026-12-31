@@ -48,6 +48,11 @@ import {
   TrendingUp,
   Maximize2,
   Mail,
+  Flame,
+  Megaphone,
+  Inbox,
+  BarChart3,
+  Server,
 } from "lucide-react";
 
 interface AppShellProps {
@@ -441,6 +446,7 @@ function AppShellInner({
       alwaysVisible?: boolean;
       ownerOnly?: boolean;
       analyticsOnly?: boolean;
+      children?: Array<{ href: string; label: string; icon: any; exact?: boolean }>;
     }>;
   }> = [
     {
@@ -467,6 +473,13 @@ function AppShellInner({
           label: "Email & Replies",
           icon: Mail,
           perm: "emailAutomation",
+          children: [
+            { href: "/email", label: "Hot Replies", icon: Flame, exact: true },
+            { href: "/email/campaigns", label: "Campaigns", icon: Megaphone },
+            { href: "/email/sequences", label: "Sequences", icon: Inbox },
+            { href: "/email/analytics", label: "Analytics", icon: BarChart3 },
+            { href: "/email/mailboxes", label: "Mailboxes", icon: Server },
+          ],
         },
       ],
     },
@@ -498,7 +511,8 @@ function AppShellInner({
         if (item.analyticsOnly) return canViewSalesAnalytics(liveMember);
         if (item.alwaysVisible) return true;
         if (item.perm === "emailAutomation") {
-          return isOwner || Boolean(liveMember?.permissions.emailAutomation || liveMember?.permissions.manageTeamAndSettings);
+          // Owner-only by default; other members only when the Owner explicitly grants it
+          return isOwner || Boolean(liveMember?.permissions.emailAutomation);
         }
         return isOwner || (item.perm ? Boolean(liveMember?.permissions[item.perm]) : false);
       }),
@@ -600,8 +614,8 @@ function AppShellInner({
                       : activeCheckPath.startsWith(item.href);
 
                   return (
+                    <React.Fragment key={item.href}>
                     <Link
-                      key={item.href}
                       href={item.href}
                       prefetch={true}
                       onClick={() => setOptimisticPath(item.href)}
@@ -647,6 +661,33 @@ function AppShellInner({
                         </span>
                       )}
                     </Link>
+                    {item.children && isActive && !collapsed && (
+                      <div className="ml-[18px] mt-1 mb-1.5 space-y-0.5 border-l border-[#27272a] pl-2.5">
+                        {item.children.map((child) => {
+                          const ChildIcon = child.icon;
+                          const childActive = child.exact
+                            ? activeCheckPath === child.href
+                            : activeCheckPath.startsWith(child.href);
+                          return (
+                            <Link
+                              key={child.href}
+                              href={child.href}
+                              onClick={() => setOptimisticPath(child.href)}
+                              className={cn(
+                                "flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors",
+                                childActive
+                                  ? "bg-zinc-800/70 text-emerald-300"
+                                  : "text-zinc-500 hover:bg-zinc-900/70 hover:text-zinc-200"
+                              )}
+                            >
+                              <ChildIcon className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{child.label}</span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </div>

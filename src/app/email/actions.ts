@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/server/db/client";
 import { getActiveContext } from "@/server/repo/markets";
-import { isMemberAllowedInMarket, requirePermission } from "@/server/auth-guards";
+import { isMemberAllowedInMarket, requireEmailAccess } from "@/server/auth-guards";
 import {
   createOrLinkNicheCampaign,
   dismissHotReplyOrMarkDnc,
@@ -22,7 +22,7 @@ export async function linkOrCreateCampaignAction(input: {
 }) {
   try {
     const db = await getDb();
-    const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "emailAutomation"]);
+    const { activeMember } = await requireEmailAccess(db);
     const { market } = await getActiveContext(db);
     if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
       return { ok: false as const, error: "Forbidden: Market access denied" };
@@ -55,7 +55,7 @@ export async function toggleCampaignStatusAction(input: {
 }) {
   try {
     const db = await getDb();
-    const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "emailAutomation"]);
+    const { activeMember } = await requireEmailAccess(db);
     const { market } = await getActiveContext(db);
     if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
       return { ok: false, error: "Forbidden: Market access denied" };
@@ -78,7 +78,7 @@ export async function toggleCampaignStatusAction(input: {
 export async function enrollMarketLeadsAction(input: { campaignId: string; limit?: number }) {
   try {
     const db = await getDb();
-    const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "emailAutomation"]);
+    const { activeMember } = await requireEmailAccess(db);
     const { market } = await getActiveContext(db);
     if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
       return { ok: false as const, error: "Forbidden: Market access denied" };
@@ -102,7 +102,7 @@ export async function enrollMarketLeadsAction(input: { campaignId: string; limit
 export async function syncInstantlyNowAction() {
   try {
     const db = await getDb();
-    const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "emailAutomation"]);
+    const { activeMember } = await requireEmailAccess(db);
     const { market } = await getActiveContext(db);
     if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
       return { ok: false as const, error: "Forbidden: Market access denied" };
@@ -124,7 +124,7 @@ export async function syncInstantlyNowAction() {
 export async function sendHumanReplyAction(input: { enrollmentId: string; replyText: string }) {
   try {
     const db = await getDb();
-    const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "emailAutomation"]);
+    const { activeMember } = await requireEmailAccess(db);
     const { market } = await getActiveContext(db);
     if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
       return { ok: false, error: "Forbidden: Market access denied" };
@@ -151,7 +151,7 @@ export async function handleHotReplyDispositionAction(input: {
 }) {
   try {
     const db = await getDb();
-    const { activeMember } = await requirePermission(db, ["manageTeamAndSettings", "emailAutomation"]);
+    const { activeMember } = await requireEmailAccess(db);
     const { market } = await getActiveContext(db);
     if (!(await isMemberAllowedInMarket(db, activeMember, market.id))) {
       return { ok: false, error: "Forbidden: Market access denied" };
