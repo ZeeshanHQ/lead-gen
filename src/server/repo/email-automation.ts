@@ -671,6 +671,99 @@ export async function enrollVerifiedMarketLeads(
 }
 
 /**
+ * Calling-First Smart Router helper:
+ * When a cold caller logs NO_ANSWER on a lead that has a valid email, automatically
+ * enroll it into the niche's active Instantly follow-up campaign (if one exists & is ACTIVE).
+ */
+export async function enrollSingleLeadIfNicheHasActiveCampaign(
+  db: Db,
+  opts: { marketId: string; companyId: string; actor: string }
+): Promise<boolean> {
+  if (!isInstantlyConfigured()) return false;
+
+  const [camp] = await db
+    .select()
+    .from(emailCampaigns)
+    .where(and(eq(emailCampaigns.marketId, opts.marketId), eq(emailCampaigns.status, "ACTIVE")))
+    .orderBy(desc(emailCampaigns.createdAt))
+    .limit(1);
+  if (!camp) return false;
+
+  const [companyRow] = await db
+    .select()
+    .from(companies)
+    .where(eq(companies.id, opts.companyId))
+    .limit(1);
+  if (!companyRow) return false;
+
+  const contactRows = await db
+    .select()
+    .from(contacts)
+    .where(and(eq(contacts.companyId, opts.companyId), eq(contacts.status, "ACTIVE")));
+  const validContact = contactRows.find(
+    (c) => c.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email.trim()) && !/no-reply|noreply/i.test(c.email)
+  );
+  if (!validContact?.email) return false;
+
+  const cleanEmail = validContact.email.trim().toLowerCase();
+  const [alreadyEnrolled] = await db
+    .select({ id: emailSequenceEnrollments.id })
+    .from(emailSequenceEnrollments)
+    .where(
+      and(
+        eq(emailSequenceEnrollments.campaignId, camp.id),
+        ilike(emailSequenceEnrollments.recipientEmail, cleanEmail)
+      )
+    )
+    .limit(1);
+  if (alreadyEnrolled) return false;
+
+  const exclRows = await db.select({ value: exclusions.value }).from(exclusions);
+  const exclSet = new Set(exclRows.map((e) => e.value.toLowerCase()));
+  if (exclSet.has(cleanEmail) || (companyRow.domain && exclSet.has(companyRow.domain.toLowerCase()))) {
+    return false;
+  }
+
+  const parts = (validContact.name || "").trim().split(/\s+/);
+  const leadRes = await addLeadToInstantlyCampaign({
+    campaignId: camp.instantlyCampaignId,
+    email: cleanEmail,
+    firstName: parts[0] || undefined,
+    lastName: parts.length > 1 ? parts.slice(1).join(" ") : undefined,
+    companyName: companyRow.name,
+    website: companyRow.website,
+    phone: companyRow.phoneDisplay,
+    customVariables: {
+      company_name: companyRow.name,
+      city: companyRow.city || "",
+      state: companyRow.state || "",
+      offer_angle: camp.offerAngle || "",
+      lead_magnet: camp.leadMagnet || "",
+    },
+  });
+
+  await db
+    .insert(emailSequenceEnrollments)
+    .values({
+      marketId: opts.marketId,
+      companyId: opts.companyId,
+      contactId: validContact.id,
+      campaignId: camp.id,
+      instantlyCampaignId: camp.instantlyCampaignId,
+      instantlyLeadId: leadRes?.id || null,
+      recipientEmail: cleanEmail,
+      recipientName: validContact.name || companyRow.name,
+      offerAngle: camp.offerAngle || null,
+      enrolledBy: opts.actor,
+      status: "ACTIVE",
+      lastEventAt: new Date(),
+    })
+    .onConflictDoNothing();
+
+  return true;
+}
+
+/**
  * Polls Instantly API v2 for campaign stats + received replies across all mapped campaigns,
  * immediately auto-pausing ANY prospect who replies and routing Positive/Question replies
  * to the Owner Hot Replies Inbox. Safe to invoke from cron/UI every 3–5 minutes.

@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { auditLogs, companies, contacts, leadScores, systemSettings, type QualificationStatus, type DealStage } from "../db/schema";
+import { auditLogs, companies, contacts, emailSequenceEnrollments, leadScores, systemSettings, type QualificationStatus, type DealStage } from "../db/schema";
 import { POST_APPROVAL, type LifecycleStatus } from "../domain/lifecycle";
 import { getContactsForCompanies, toContactInput } from "./contacts";
 import { classifyEmail, classifyTitle, pickBestContact } from "../domain/contact";
@@ -101,6 +101,9 @@ export interface CallerLeadView {
   createdAt?: string | null;
   approvedAt?: string | null;
   updatedAt?: string | null;
+  isHotBoosted?: boolean;
+  emailOpens?: number;
+  emailClicks?: number;
 }
 
 export function getDefaultCallNote(outcome: string): string {
@@ -179,14 +182,31 @@ export async function getCallerQueue(
   if (rows.length === 0) return [];
 
   const companyIds = rows.map((r) => r.id);
-  const [contactsMap, scoresRows] = await Promise.all([
+  const [contactsMap, scoresRows, emailRows] = await Promise.all([
     getContactsForCompanies(db, companyIds),
     db
       .select()
       .from(leadScores)
       .where(inArray(leadScores.companyId, companyIds)),
+    db
+      .select({
+        companyId: emailSequenceEnrollments.companyId,
+        isHotBoosted: emailSequenceEnrollments.isHotBoosted,
+        openCount: emailSequenceEnrollments.openCount,
+        clickCount: emailSequenceEnrollments.clickCount,
+      })
+      .from(emailSequenceEnrollments)
+      .where(inArray(emailSequenceEnrollments.companyId, companyIds)),
   ]);
   const scoreMap = new Map(scoresRows.map((s) => [s.companyId, s]));
+  const emailWarmMap = new Map<string, { isHotBoosted: boolean; opens: number; clicks: number }>();
+  for (const er of emailRows) {
+    const prev = emailWarmMap.get(er.companyId);
+    const opens = (prev?.opens ?? 0) + (er.openCount ?? 0);
+    const clicks = (prev?.clicks ?? 0) + (er.clickCount ?? 0);
+    const hot = Boolean(prev?.isHotBoosted || er.isHotBoosted || opens + clicks >= 2);
+    emailWarmMap.set(er.companyId, { isHotBoosted: hot, opens, clicks });
+  }
 
   const queue: CallerLeadView[] = [];
 
@@ -253,6 +273,9 @@ export async function getCallerQueue(
       createdAt: c.createdAt ? (c.createdAt instanceof Date ? c.createdAt.toISOString() : String(c.createdAt)) : null,
       approvedAt: c.approvedAt ? (c.approvedAt instanceof Date ? c.approvedAt.toISOString() : String(c.approvedAt)) : null,
       updatedAt: c.updatedAt ? (c.updatedAt instanceof Date ? c.updatedAt.toISOString() : String(c.updatedAt)) : null,
+      isHotBoosted: emailWarmMap.get(c.id)?.isHotBoosted ?? false,
+      emailOpens: emailWarmMap.get(c.id)?.opens ?? 0,
+      emailClicks: emailWarmMap.get(c.id)?.clicks ?? 0,
     });
   }
 
@@ -640,6 +663,31 @@ async function recordCallFeedbackInTransaction(
     } catch (dncErr) {
       console.warn("Failed to create DNC suggestion:", dncErr);
     }
+  }
+
+  // Phase 2 Smart Router: auto-stop active email sequences on NOT_INTERESTED/DNC,
+  // and auto-enroll NO_ANSWER leads into the niche's active email follow-up campaign if available.
+  if (shouldSuggestDnc || effectiveOutcome === "NOT_INTERESTED") {
+    import("./email-automation")
+      .then(({ pauseLeadSequencesByCompanyOrEmail }) =>
+        pauseLeadSequencesByCompanyOrEmail(db, {
+          companyId: company.id,
+          reason: "dnc",
+          note: "Auto-stopped: Caller marked Not Interested / DNC",
+          actor: input.actor,
+        })
+      )
+      .catch(() => {});
+  } else if (effectiveOutcome === "NO_ANSWER" && company.marketId) {
+    import("./email-automation")
+      .then(({ enrollSingleLeadIfNicheHasActiveCampaign }) =>
+        enrollSingleLeadIfNicheHasActiveCampaign(db, {
+          marketId: company.marketId,
+          companyId: company.id,
+          actor: input.actor,
+        })
+      )
+      .catch(() => {});
   }
 
   // 4. Append audit log (this row is also the idempotency key and the durable call record)

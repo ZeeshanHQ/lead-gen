@@ -305,6 +305,9 @@ export function rankLeadsForFocusStream<
     nextFollowUp?: string | null;
     approvedAt?: string | Date | null;
     createdAt?: string | Date | null;
+    isHotBoosted?: boolean;
+    emailOpens?: number;
+    emailClicks?: number;
   }
 >(leads: T[], nowMs: number = Date.now()): RankedFocusLead<T>[] {
   const ranked: RankedFocusLead<T>[] = [];
@@ -401,21 +404,24 @@ export function rankLeadsForFocusStream<
 
     // TIER 3: Untouched Leads in Prime / Gatekeeper-Bypass Local Window
     if (derived.key === "UNTOUCHED") {
-      const score = 10_000 + localTime.windowScoreBoost * 20 + icp * 3 + adBonus;
+      const emailWarmBonus = lead.isHotBoosted ? 35_000 : 0;
+      const score = 10_000 + emailWarmBonus + localTime.windowScoreBoost * 20 + icp * 3 + adBonus;
       const tier: FocusPriorityTier =
+        lead.isHotBoosted ||
         localTime.windowStatus === "PRIME_WINDOW" ||
         localTime.windowStatus === "GATEKEEPER_BYPASS"
           ? "PRIME_WINDOW_FRESH"
           : "STANDARD_QUEUE";
 
-      const badge =
-        localTime.windowStatus === "PRIME_WINDOW"
-          ? `Prime Local Window (${localTime.localTimeFormatted})`
-          : localTime.windowStatus === "GATEKEEPER_BYPASS"
-          ? `Owner Direct Window (${localTime.localTimeFormatted})`
-          : hasAdSpendSignal
-          ? "Active Paid Ads Signal"
-          : `Fresh Verified Lead (${icp}/100)`;
+      const badge = lead.isHotBoosted
+        ? `HOT — Warmed by Email (${lead.emailOpens ?? 0} opens${(lead.emailClicks ?? 0) > 0 ? `, ${lead.emailClicks} clicks` : ""})`
+        : localTime.windowStatus === "PRIME_WINDOW"
+        ? `Prime Local Window (${localTime.localTimeFormatted})`
+        : localTime.windowStatus === "GATEKEEPER_BYPASS"
+        ? `Owner Direct Window (${localTime.localTimeFormatted})`
+        : hasAdSpendSignal
+        ? "Active Paid Ads Signal"
+        : `Fresh Verified Lead (${icp}/100)`;
 
       ranked.push({
         ...base,
@@ -1248,6 +1254,9 @@ export function computeCallerShiftSummary(
     nextFollowUp?: string | null;
     approvedAt?: string | Date | null;
     createdAt?: string | Date | null;
+    isHotBoosted?: boolean;
+    emailOpens?: number;
+    emailClicks?: number;
   }>,
   rule: CallerShiftRule,
   nowMs: number = Date.now()

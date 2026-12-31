@@ -1863,6 +1863,18 @@ export function CallerFocusCockpit({
                 {Math.max(sessionStreak, shiftSummary.dialedTodayTotal)}/{shiftSummary.dailyQuotaDials}
               </strong>
             </span>
+            <span
+              className="rounded-full bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 text-amber-200 font-semibold"
+              title="Hormozi Rule of 100 Daily Activity Scorecard"
+            >
+              Rule of 100:{" "}
+              <strong className="text-amber-300 font-mono">
+                {Math.max(sessionStreak, shiftSummary.dialedTodayTotal)}/100
+              </strong>{" "}
+              <span className="text-zinc-400">
+                • {telemetry.connectRatePct}% Connect • {telemetry.meetingsBooked} Booked
+              </span>
+            </span>
           </div>
         </div>
       )}
@@ -1981,6 +1993,12 @@ export function CallerFocusCockpit({
                 <span className="h-1.5 w-1.5 rounded-full bg-zinc-300" />
                 <span>{activeRankedItem.reasonBadge}</span>
               </span>
+              {activeLead.isHotBoosted && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  <Flame className="w-3 h-3 text-amber-400" />
+                  <span>Warmed by Email</span>
+                </span>
+              )}
 
               <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#050507] px-2.5 py-0.5 text-[10px] font-medium text-zinc-300">
                 <Clock className="w-3 h-3 text-zinc-400" />

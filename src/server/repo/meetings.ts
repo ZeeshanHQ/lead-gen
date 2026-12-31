@@ -465,7 +465,42 @@ export async function updateMeetingOutcome(
       })
       .where(eq(companies.id, meeting.companyId));
 
-    // 4. Audit
+    // 4. Send non-blocking No-Show Recovery Email with Calendly reschedule link if email exists
+    if (meeting.attendeeEmail && meeting.attendeeEmail.includes("@")) {
+      try {
+        const { getSetting } = await import("./settings");
+        const { DEFAULT_CALENDLY_CONFIG } = await import("../domain/calendly");
+        const savedCal = await getSetting<Record<string, any>>(db, "calendly_config");
+        const rescheduleUrl =
+          savedCal?.realEstateUrl || savedCal?.defaultUrl || DEFAULT_CALENDLY_CONFIG.realEstateUrl || "";
+        const firstName = (meeting.attendeeName || "").trim().split(/\s+/)[0] || "there";
+        const bodyLines = [
+          `Hi ${firstName},`,
+          "",
+          `Looks like we missed each other for our scheduled ${company.name} walkthrough earlier.`,
+          rescheduleUrl
+            ? `No worries at all — you can grab a quick new 15-minute slot here: ${rescheduleUrl}`
+            : `No worries at all — reply with a time that works best for you tomorrow and we'll get it locked in.`,
+          "",
+          `Best regards,`,
+          input.actor || "Astraventa Team",
+        ].join("\n");
+
+        await sendAndLogProspectEmail(db, {
+          companyId: meeting.companyId,
+          recipientEmail: meeting.attendeeEmail,
+          recipientName: meeting.attendeeName || company.name,
+          templateKey: "no_show_recovery",
+          subject: `Quick reschedule for ${company.name}`,
+          bodyText: bodyLines,
+          actor: input.actor,
+        });
+      } catch {
+        // Non-blocking: never fail meeting status update if email provider is unset
+      }
+    }
+
+    // 5. Audit
     await audit(db, {
       actor: input.actor,
       action: "MEETING_NO_SHOW_RECORDED",
