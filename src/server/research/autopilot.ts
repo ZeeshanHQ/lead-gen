@@ -454,21 +454,39 @@ export async function runAutopilotTick(
         }
 
         const totalAdded = assignedSoFar + addedFromRun;
+        const [finalRunRow] = await db
+          .select({ status: researchRuns.status, lastError: researchRuns.lastError })
+          .from(researchRuns)
+          .where(eq(researchRuns.id, runId))
+          .limit(1);
+        const runFailedReason =
+          finalRunRow?.status === "FAILED" && finalRunRow.lastError ? finalRunRow.lastError : null;
+
         const latestCfg = await getLeadAutopilotConfig(db);
         const updTarget = latestCfg.targets.find((t) => t.memberId === target.memberId);
         if (updTarget) {
-          updTarget.lastStatus = totalAdded > 0 ? "COMPLETED" : "EXHAUSTED";
-          updTarget.lastMessage =
-            totalAdded > 0
-              ? `Auto-loaded ${totalAdded} verified ${effectiveMinScore}+ ICP leads to ${member.name}.`
-              : `No new ${effectiveMinScore}+ leads passed ICP gates in this cycle (scanned ${counters.totalCandidates}).`;
+          updTarget.lastStatus =
+            runFailedReason && totalAdded === 0
+              ? "FAILED"
+              : totalAdded > 0
+              ? "COMPLETED"
+              : "EXHAUSTED";
+          updTarget.lastMessage = runFailedReason
+            ? totalAdded > 0
+              ? `Auto-loaded ${totalAdded} staging leads to ${member.name}; web discovery paused: ${runFailedReason}`
+              : runFailedReason
+            : totalAdded > 0
+            ? `Auto-loaded ${totalAdded} verified ${effectiveMinScore}+ ICP leads to ${member.name}.`
+            : `No new ${effectiveMinScore}+ leads passed ICP gates in this cycle (scanned ${counters.totalCandidates}).`;
           await setSetting(db, AUTOPILOT_SETTING_KEY, latestCfg, actor);
         }
 
-        await db
-          .update(researchRuns)
-          .set({ status: "COMPLETED", finishedAt: new Date(), updatedAt: new Date() })
-          .where(eq(researchRuns.id, runId));
+        if (finalRunRow?.status !== "FAILED") {
+          await db
+            .update(researchRuns)
+            .set({ status: "COMPLETED", finishedAt: new Date(), updatedAt: new Date() })
+            .where(eq(researchRuns.id, runId));
+        }
 
         if (totalAdded > 0) {
           await Promise.all([
