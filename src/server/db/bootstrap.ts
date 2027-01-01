@@ -9,6 +9,7 @@ import { SEEDED_MARKETS } from "../domain/markets";
 import { DEFAULT_DIALER_CONFIG } from "../domain/dialer";
 import { DEFAULT_CALENDLY_CONFIG } from "../domain/calendly";
 import { DEFAULT_CALLER_SHIFT_CONFIG } from "../domain/focus-queue";
+import { DEFAULT_LEAD_AUTOPILOT_CONFIG } from "../domain/autopilot";
 
 export const DEFAULT_TENANTS = [
   {
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   dialer_config: DEFAULT_DIALER_CONFIG,
   calendly_config: DEFAULT_CALENDLY_CONFIG,
   caller_shift_config: DEFAULT_CALLER_SHIFT_CONFIG,
+  lead_autopilot_config: DEFAULT_LEAD_AUTOPILOT_CONFIG,
 };
 
 let bootstrappedInProcess = false;

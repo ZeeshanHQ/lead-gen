@@ -33,6 +33,9 @@ import {
   CheckCircle2,
   Info,
   Sparkles,
+  Bot,
+  Play,
+  RefreshCw,
 } from "lucide-react";
 import {
   runLeadDiscoveryAction,
@@ -49,8 +52,13 @@ import {
   purgeJunkAndOptimizeStorageAction,
   saveIcpPresetAction,
   deleteIcpPresetAction,
+  parseIcpBriefAction,
+  saveAutopilotConfigAction,
+  triggerAutopilotNowAction,
   type SavedIcpPreset,
 } from "./actions";
+import type { AutopilotDashboardSnapshot } from "@/server/research/autopilot";
+import type { CallerAutopilotTarget, LeadAutopilotConfig } from "@/server/domain/autopilot";
 import { switchMarketAction } from "@/app/actions/tenant";
 import { autoDistributeLeadsAction } from "@/app/caller/actions";
 import { CandidateForm } from "./candidate-form";
@@ -103,7 +111,9 @@ export function LeadProspector({
   initialTotalCount = 0,
   initialCrmReadyCount = 0,
   initialSavedPresets = [],
+  initialAutopilot = null,
   canEditRules = true,
+  isOwnerOrManager = false,
   allMembers = [],
 }: {
   activeMarket?: {
@@ -121,7 +131,9 @@ export function LeadProspector({
   initialTotalCount?: number;
   initialCrmReadyCount?: number;
   initialSavedPresets?: SavedIcpPreset[];
+  initialAutopilot?: AutopilotDashboardSnapshot | null;
   canEditRules?: boolean;
+  isOwnerOrManager?: boolean;
   allMembers?: TeamMember[];
 }) {
   const router = useRouter();
@@ -294,6 +306,49 @@ export function LeadProspector({
   const [showSavePresetInput, setShowSavePresetInput] = useState(false);
   const [presetLabelInput, setPresetLabelInput] = useState("");
   const [savingPreset, setSavingPreset] = useState(false);
+
+  // Smart Dynamic ICP Prompt Parser state
+  const [showBriefParser, setShowBriefParser] = useState(false);
+  const [icpBriefInput, setIcpBriefInput] = useState("");
+  const [parsingBrief, setParsingBrief] = useState(false);
+
+  // Autonomous 24/7 Auto-Pilot Replenishment state (Owner-only)
+  const [autopilotSnap, setAutopilotSnap] = useState<AutopilotDashboardSnapshot | null>(initialAutopilot);
+  const [autopilotDraft, setAutopilotDraft] = useState<LeadAutopilotConfig | null>(() => {
+    if (!initialAutopilot) return null;
+    const targetMap = new Map(initialAutopilot.config.targets.map((t) => [t.memberId, t]));
+    const fullTargets: CallerAutopilotTarget[] = initialAutopilot.callers.map((c) => {
+      const existing = targetMap.get(c.memberId);
+      if (existing) return existing;
+      return {
+        memberId: c.memberId,
+        memberName: c.memberName,
+        enabled: false,
+        marketId: c.allowedNicheIds?.[0] || activeMarket?.id || "",
+        triggerBelowFresh: 0,
+        targetBatchCount: 100,
+        minIcpScore: 75,
+        autoApproveToCrm: true,
+        cooldownMinutes: 20,
+        lastTriggeredAt: null,
+        lastRunId: null,
+        lastStatus: "IDLE",
+        lastMessage: null,
+      };
+    });
+    return {
+      masterEnabled: initialAutopilot.config.masterEnabled,
+      targets: fullTargets,
+    };
+  });
+  const [savingAutopilot, setSavingAutopilot] = useState(false);
+  const [runningAutopilotKey, setRunningAutopilotKey] = useState<string | null>(null);
+  const [showAutopilotPanel, setShowAutopilotPanel] = useState<boolean>(() =>
+    Boolean(
+      initialAutopilot?.config?.masterEnabled ||
+        initialAutopilot?.callers?.some((c) => c.freshCount === 0)
+    )
+  );
 
   const activeMarketKey = (
     nicheInfo?.key ||
@@ -1345,6 +1400,154 @@ export function LeadProspector({
     setTimeout(() => setCopiedPhoneId(null), 2000);
   };
 
+  const handleParseIcpBrief = async () => {
+    const clean = icpBriefInput.trim();
+    if (!clean) return;
+    setParsingBrief(true);
+    setErrorMsg(null);
+    const res = await parseIcpBriefAction(clean);
+    setParsingBrief(false);
+    if (!res.ok || !res.parsed) {
+      setErrorMsg(res.error || "Could not parse ICP brief.");
+      return;
+    }
+    const p = res.parsed;
+    setEditKeywords(p.keywords.join(", "));
+    setEditNegativeKeywords(p.negativeKeywords.join(", "));
+    setEditStates(p.states.join(", "));
+    setEditCities(p.cities.join(", "));
+    setEditSubNiche(p.subNiche);
+    setIsCustomSubNicheMode(Boolean(p.subNiche));
+    setEditBusinessType(p.businessType);
+    setEditMinEmployees(p.minEmployees);
+    setEditMaxEmployees(p.maxEmployees);
+    if (!isHvacActive && !isProductMarketingActive) {
+      setEditMinDoors(p.minDoors);
+    }
+    setEditTargetTitles(p.targetTitles.join(", "));
+    setEditMinScore(p.minScore);
+    const nextGate: LeadGate = {
+      ...gate,
+      ...p.gate,
+      customMustHaves: p.customMustHaves || [],
+    };
+    const nextPref: LeadGate = {
+      ...preferredGate,
+      ...p.preferredGate,
+      customMustHaves: Array.from(
+        new Set([...(preferredGate.customMustHaves || []), ...(p.preferredCustom || [])])
+      ),
+    };
+    setGate(nextGate);
+    setPreferredGate(nextPref);
+    setShowBriefParser(false);
+
+    if (canEditRules) {
+      const saveRes = await updateRuleTargetingAction({
+        states: p.states,
+        cities: p.cities,
+        minScore: p.minScore,
+        keywords: p.keywords,
+        negativeKeywords: p.negativeKeywords,
+        subNiche: p.subNiche,
+        businessType: p.businessType,
+        minEmployees: p.minEmployees,
+        maxEmployees: p.maxEmployees,
+        minDoors: isHvacActive || isProductMarketingActive ? null : p.minDoors,
+        targetTitles: p.targetTitles,
+        gate: nextGate,
+        preferredGate: nextPref,
+      });
+      if (saveRes.ok && saveRes.rule) {
+        setActiveRule(saveRes.rule);
+        const refreshed = await getLatestReviewLeadsAction();
+        if (refreshed.ok && refreshed.leads) {
+          setLeads(refreshed.leads as any);
+          setTotalReviewCount(refreshed.totalCount || refreshed.leads.length);
+          setCrmReadyCount((refreshed as any).crmReadyCount ?? refreshed.leads.length);
+        }
+      }
+    }
+    setSuccessBanner(
+      `${p.summary} Keywords, team size, exclusions, and quality gates applied automatically (${p.parserSource === "gemini" ? "AI Parser" : "Smart Parser"}).`
+    );
+  };
+
+  const updateAutopilotTarget = (
+    memberId: string,
+    patch: Partial<CallerAutopilotTarget>
+  ) => {
+    setAutopilotDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        targets: prev.targets.map((t) =>
+          t.memberId === memberId ? { ...t, ...patch } : t
+        ),
+      };
+    });
+  };
+
+  const handleSaveAutopilotConfig = async (overrideCfg?: LeadAutopilotConfig) => {
+    const payload = overrideCfg || autopilotDraft;
+    if (!payload) return;
+    setSavingAutopilot(true);
+    setErrorMsg(null);
+    const res = await saveAutopilotConfigAction(payload);
+    setSavingAutopilot(false);
+    if (res.ok && res.snapshot) {
+      setAutopilotSnap(res.snapshot);
+      const tMap = new Map(res.snapshot.config.targets.map((t) => [t.memberId, t]));
+      setAutopilotDraft({
+        masterEnabled: res.snapshot.config.masterEnabled,
+        targets: res.snapshot.callers.map(
+          (c) =>
+            tMap.get(c.memberId) || {
+              memberId: c.memberId,
+              memberName: c.memberName,
+              enabled: false,
+              marketId: c.allowedNicheIds?.[0] || activeMarket?.id || "",
+              triggerBelowFresh: 0,
+              targetBatchCount: 100,
+              minIcpScore: 75,
+              autoApproveToCrm: true,
+              cooldownMinutes: 20,
+              lastStatus: "IDLE",
+            }
+        ),
+      });
+      setSuccessBanner(
+        res.snapshot.config.masterEnabled
+          ? "Autonomous Auto-Pilot saved & ARMED! Enabled callers will automatically stay topped up 24/7 even when you are offline."
+          : "Auto-Pilot configuration saved (currently paused)."
+      );
+    } else {
+      setErrorMsg(res.error || "Failed to save Auto-Pilot settings.");
+    }
+  };
+
+  const handleTriggerAutopilotNow = async (memberId: string) => {
+    setRunningAutopilotKey(memberId);
+    setErrorMsg(null);
+    if (autopilotDraft) {
+      await saveAutopilotConfigAction(autopilotDraft);
+    }
+    const res = await triggerAutopilotNowAction(memberId);
+    setRunningAutopilotKey(null);
+    if (res.ok) {
+      if ((res as any).snapshot) {
+        setAutopilotSnap((res as any).snapshot);
+      }
+      const firstResult = (res as any).results?.[0];
+      setSuccessBanner(
+        firstResult?.message ||
+          "Auto-Pilot refill launched! Verified leads matching the caller's ICP score will load directly into their Leads CRM queue."
+      );
+    } else {
+      setErrorMsg(res.error || "Failed to trigger Auto-Pilot refill.");
+    }
+  };
+
   const states: string[] = editStates
     .split(",")
     .map((s) => s.trim().toUpperCase())
@@ -1461,6 +1664,20 @@ export function LeadProspector({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canEditRules && (
+                <button
+                  type="button"
+                  onClick={() => setShowBriefParser((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                    showBriefParser
+                      ? "border-violet-400/50 bg-violet-500/20 text-violet-200"
+                      : "border-violet-500/30 bg-violet-950/20 text-violet-300 hover:bg-violet-950/40"
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{showBriefParser ? "Hide ICP Prompt Box" : "Paste Full ICP Brief"}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowTavilyDrawer(!showTavilyDrawer)}
@@ -1602,6 +1819,57 @@ export function LeadProspector({
                   Check Credits on Tavily →
                 </a>
               </form>
+            </div>
+          )}
+
+          {/* Dynamic Free-Text ICP Prompt Box (Zero Hardcoding) */}
+          {showBriefParser && (
+            <div className="p-4 rounded-xl bg-[#040509] border border-violet-500/30 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-violet-200 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                    <span>Dynamic ICP Prompt Auto-Config (Zero Hardcoding)</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Paste any ICP description in plain English/Roman Urdu (industry, states, team size, listings/volume, ads, exclusions) — the engine configures every filter dynamically.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBriefParser(false)}
+                  className="text-zinc-500 hover:text-white p-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <textarea
+                rows={5}
+                value={icpBriefInput}
+                onChange={(e) => setIcpBriefInput(e.target.value)}
+                placeholder="Paste any ICP spec here (e.g. US Residential Real Estate Brokerages, Texas, 5+ team members, 10+ active listings, Google/Meta Ads preferred, exclude solo agents...)"
+                className="w-full rounded-xl bg-black/80 border border-white/[0.12] px-3.5 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-violet-400 leading-relaxed"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={parsingBrief || !icpBriefInput.trim()}
+                  onClick={handleParseIcpBrief}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-500 hover:bg-violet-400 text-white font-bold text-xs transition disabled:opacity-40 cursor-pointer"
+                >
+                  {parsingBrief ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Parsing ICP Rules...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Auto-Configure ICP &amp; Apply</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           )}
 
@@ -2672,6 +2940,230 @@ export function LeadProspector({
           </button>
         </div>
 
+        {/* Autonomous 24/7 Auto-Pilot Mode (Owner-Only, Runs Even Offline) */}
+        {isOwnerOrManager && autopilotDraft && autopilotSnap && (
+          <div className="p-4 rounded-xl bg-[#07080d] border border-white/[0.1] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center border ${
+                    autopilotDraft.masterEnabled
+                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
+                      : "bg-zinc-900 border-zinc-800 text-zinc-400"
+                  }`}
+                >
+                  <Bot className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-white flex items-center gap-2">
+                    <span>Autonomous Auto-Pilot Lead Replenishment</span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border ${
+                        autopilotDraft.masterEnabled
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                          : "bg-zinc-800 text-zinc-400 border-zinc-700"
+                      }`}
+                    >
+                      {autopilotDraft.masterEnabled ? "24/7 Active (Even Offline)" : "Paused"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Automatically detects when a caller&apos;s untouched leads hit zero (or below threshold), runs your saved ICP rules in the background, and loads verified 75+/80+ leads straight into their CRM queue.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextCfg = {
+                      ...autopilotDraft,
+                      masterEnabled: !autopilotDraft.masterEnabled,
+                    };
+                    setAutopilotDraft(nextCfg);
+                    void handleSaveAutopilotConfig(nextCfg);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    autopilotDraft.masterEnabled
+                      ? "bg-emerald-500 text-black border-emerald-400 hover:bg-emerald-400"
+                      : "bg-zinc-900 text-zinc-200 border-zinc-700 hover:bg-zinc-800"
+                  }`}
+                >
+                  {autopilotDraft.masterEnabled ? "Auto-Pilot ON" : "Turn Auto-Pilot ON"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAutopilotPanel((prev) => !prev)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-semibold text-zinc-300 cursor-pointer flex items-center gap-1"
+                >
+                  <span>{showAutopilotPanel ? "Hide Callers" : `Configure (${autopilotSnap.callers.length})`}</span>
+                  {showAutopilotPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            {showAutopilotPanel && (
+              <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
+                {autopilotSnap.callers.length === 0 ? (
+                  <div className="text-xs text-zinc-500 py-2">
+                    No active cold callers configured yet. Add callers in Team &amp; Settings first.
+                  </div>
+                ) : (
+                  autopilotSnap.callers.map((caller) => {
+                    const t = autopilotDraft.targets.find((x) => x.memberId === caller.memberId);
+                    if (!t) return null;
+                    const isRunningNow = runningAutopilotKey === caller.memberId || t.lastStatus === "RUNNING";
+
+                    return (
+                      <div
+                        key={caller.memberId}
+                        className="p-3 rounded-xl bg-black/60 border border-white/[0.08] flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-start sm:items-center gap-3 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={t.enabled}
+                            onChange={(e) => updateAutopilotTarget(caller.memberId, { enabled: e.target.checked })}
+                            className="h-4 w-4 accent-emerald-500 rounded cursor-pointer shrink-0 mt-0.5 sm:mt-0"
+                            title="Enable auto-refill for this caller"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-white">{caller.memberName}</span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                  caller.freshCount === 0
+                                    ? "bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse"
+                                    : caller.freshCount <= t.triggerBelowFresh
+                                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                                    : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                }`}
+                              >
+                                {caller.freshCount} Fresh Leads
+                              </span>
+                              <span className="text-[10px] text-zinc-500">
+                                {caller.activePipelineCount} in active follow-up
+                              </span>
+                              {t.lastStatus && t.lastStatus !== "IDLE" && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">
+                                  {t.lastStatus}
+                                </span>
+                              )}
+                            </div>
+                            {t.lastMessage && (
+                              <p className="text-[11px] text-zinc-400 truncate mt-0.5" title={t.lastMessage}>
+                                {t.lastMessage}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <label className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-400">
+                            <span>If Fresh &le;</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={50}
+                              value={t.triggerBelowFresh}
+                              onChange={(e) =>
+                                updateAutopilotTarget(caller.memberId, {
+                                  triggerBelowFresh: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-11 bg-black border border-zinc-700 rounded px-1.5 py-0.5 text-white font-bold text-center"
+                            />
+                          </label>
+
+                          <label className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-400">
+                            <span>Load Batch</span>
+                            <input
+                              type="number"
+                              min={10}
+                              max={200}
+                              step={5}
+                              value={t.targetBatchCount}
+                              onChange={(e) =>
+                                updateAutopilotTarget(caller.memberId, {
+                                  targetBatchCount: Math.max(10, Math.min(200, Number(e.target.value) || 100)),
+                                })
+                              }
+                              className="w-14 bg-black border border-zinc-700 rounded px-1.5 py-0.5 text-white font-bold text-center"
+                            />
+                          </label>
+
+                          <label className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-400">
+                            <span>Min ICP</span>
+                            <select
+                              value={t.minIcpScore}
+                              onChange={(e) =>
+                                updateAutopilotTarget(caller.memberId, {
+                                  minIcpScore: Number(e.target.value),
+                                })
+                              }
+                              className="bg-black border border-zinc-700 rounded px-1.5 py-0.5 text-white font-bold"
+                            >
+                              {[65, 70, 75, 80, 85, 90].map((s) => (
+                                <option key={s} value={s}>
+                                  {s}+
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          {allMarkets.length > 0 && (
+                            <select
+                              value={t.marketId || activeMarket?.id || ""}
+                              onChange={(e) =>
+                                updateAutopilotTarget(caller.memberId, { marketId: e.target.value })
+                              }
+                              className="bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-200 max-w-[140px]"
+                            >
+                              {allMarkets.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={isRunningNow}
+                            onClick={() => handleTriggerAutopilotNow(caller.memberId)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black font-bold text-[11px] transition disabled:opacity-50 cursor-pointer"
+                            title="Save rule & load fresh leads matching this caller's Min ICP immediately"
+                          >
+                            {isRunningNow ? (
+                              <RefreshCw className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Play className="w-3 h-3 fill-black" />
+                            )}
+                            <span>{isRunningNow ? "Running..." : "Top Up Now"}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={savingAutopilot}
+                    onClick={() => handleSaveAutopilotConfig()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-bold text-[11px] transition cursor-pointer"
+                  >
+                    {savingAutopilot ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    <span>Save Auto-Pilot Rules</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Interactive Live Discovery & Crawl Console Widget */}
         {(showTerminal || isRunningDiscovery || terminalLogs.length > 0) && (
           <div className="pt-2">
@@ -3153,9 +3645,34 @@ export function LeadProspector({
                           <span>Residential Focus</span>
                         </span>
                       )}
-                      {!isProductMarketingActive && lead.facts?.doors_managed?.value && lead.facts.doors_managed.value !== "UNKNOWN" && (
+                      {!isProductMarketingActive && lead.facts?.active_listings?.value && lead.facts.active_listings.value !== "UNKNOWN" && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-700/60 font-semibold inline-flex items-center gap-1">
+                          <span>{lead.facts.active_listings.value} Active Listings</span>
+                        </span>
+                      )}
+                      {!isProductMarketingActive && lead.facts?.sold_listings?.value && lead.facts.sold_listings.value !== "UNKNOWN" && (
+                        <span className="px-2 py-0.5 rounded bg-sky-950/60 text-sky-300 border border-sky-700/60 font-semibold inline-flex items-center gap-1">
+                          <span>{lead.facts.sold_listings.value} Sold</span>
+                        </span>
+                      )}
+                      {!isProductMarketingActive && lead.facts?.doors_managed?.value && lead.facts.doors_managed.value !== "UNKNOWN" && !lead.facts?.active_listings?.value && (
                         <span className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-200 border border-zinc-700 font-semibold inline-flex items-center gap-1">
                           <span>~{lead.facts.doors_managed.value} Doors/Listings</span>
+                        </span>
+                      )}
+                      {lead.facts?.google_ads?.value === "YES" && (
+                        <span className="px-2 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-700/60 font-semibold">
+                          Google Ads
+                        </span>
+                      )}
+                      {lead.facts?.meta_ads?.value === "YES" && (
+                        <span className="px-2 py-0.5 rounded bg-blue-950/60 text-blue-300 border border-blue-700/60 font-semibold">
+                          Meta Ads
+                        </span>
+                      )}
+                      {(lead.facts?.lead_form?.value === "YES" || lead.facts?.quote_form?.value === "YES") && (
+                        <span className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-700 font-medium">
+                          Lead Form
                         </span>
                       )}
                       {lead.facts?.employees?.value && lead.facts.employees.value !== "UNKNOWN" && (

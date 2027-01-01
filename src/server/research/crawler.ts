@@ -58,6 +58,12 @@ const HIGH_PRIORITY_PATTERNS = [
   /people/i,
   /staff/i,
   /who-we-are/i,
+  /roster/i,
+  /listings?/i,
+  /properties/i,
+  /homes-for-sale/i,
+  /featured/i,
+  /sold/i,
   /service/i,
   /work/i,
   /pricing/i,
@@ -83,6 +89,11 @@ const IGNORED_PATH_PATTERNS = [
   /privacy/i,
   /terms/i,
   /cookie/i,
+  /\biabs\b/i,
+  /information-about-brokerage-services/i,
+  /consumer-protection-notice/i,
+  /trec[-_]?notice/i,
+  /fair-housing/i,
 ];
 
 export function parseRobotsTxt(
@@ -253,6 +264,17 @@ async function fetchSinglePage(
     if (isChallenge && allowJinaFallback) {
       const recovered = await tryJina();
       if (recovered) return { page: recovered };
+    }
+
+    const isParkedOrDeadSite =
+      bodyText.length < 600 &&
+      (/\b(this domain (?:is|may be) for sale|buy this domain|domain (?:has )?expired|website coming soon|under construction|site is currently unavailable|account has been suspended|hugedomains|sedoparking|godaddy\.com\/domainsearch)\b/i.test(
+        `${title} ${bodyText}`
+      ) ||
+        /\b404\s+(?:not\s+found|error)\b/i.test(title));
+
+    if (isParkedOrDeadSite) {
+      return { page: null, error: `Parked, expired, or under-construction website at ${targetUrl}` };
     }
 
     const foundLinks: string[] = [];

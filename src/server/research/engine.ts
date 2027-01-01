@@ -83,8 +83,12 @@ export function buildColdCallerBattlecard(params: {
   const isHiring = f.hiring?.value === "YES";
   const software = f.software?.value && f.software.value !== "UNKNOWN" ? f.software.value : null;
   const brandSnippet = f.strong_presence?.value === "YES" ? "Premier Verified Presence" : null;
-  const isBleedingAds = f.bleeding_ads?.value === "YES" || f.google_ads?.value === "YES" || f.zillow_advertiser?.value === "YES";
+  const isBleeding = f.bleeding_ads?.value === "YES" || f.google_ads?.value === "YES" || f.meta_ads?.value === "YES" || f.zillow_advertiser?.value === "YES";
   const doorsManaged = f.doors_managed?.value;
+  const activeListings = f.active_listings?.value;
+  const soldListings = f.sold_listings?.value;
+  const hasLeadForm = f.lead_form?.value === "YES" || f.quote_form?.value === "YES" || f.online_booking?.value === "YES";
+  const teamCount = f.employees?.value && f.employees.value !== "UNKNOWN" ? f.employees.value : null;
   const avgPropertyVal = f.avg_property_value?.value || (f.luxury_high_value?.value === "YES" ? "$400k+" : null);
 
   // Synthesize executive bullet points for caller screen
@@ -98,17 +102,30 @@ export function buildColdCallerBattlecard(params: {
     bullets.push(`Reputation: Verified Strong Public Presence & Local Reviews`);
   }
 
-  if (isBleedingAds) {
-    const adSource = f.google_ads?.value === "YES" && f.zillow_advertiser?.value === "YES"
-      ? "Google Ads & Zillow Premier"
-      : f.google_ads?.value === "YES"
-      ? "Google Ads"
-      : "Zillow Premier Agent";
+  const priorityLabel = params.score >= 80 ? "High Priority" : params.score >= 65 ? "Medium Priority" : "Low Priority";
+  bullets.push(`ICP Tier: ${priorityLabel} (${params.score}/100)`);
+  if (teamCount) bullets.push(`Team Size: ${teamCount} Members`);
+
+  if (isBleeding) {
+    const adChannels: string[] = [];
+    if (f.google_ads?.value === "YES") adChannels.push("Google Ads");
+    if (f.meta_ads?.value === "YES") adChannels.push("Meta Ads");
+    if (f.zillow_advertiser?.value === "YES") adChannels.push("Zillow Premier");
+    const adSource = adChannels.length > 0 ? adChannels.join(" & ") : "Paid Ads";
     bullets.push(`🔥 Bleeding Ad Spend: Active ${adSource} Advertiser (High Urgency for 24/7 AI Lead Capture)`);
   }
 
-  if (doorsManaged) {
+  if (activeListings || soldListings) {
+    const lsParts: string[] = [];
+    if (activeListings) lsParts.push(`${activeListings} Active Listings`);
+    if (soldListings) lsParts.push(`${soldListings} Recent Sold`);
+    bullets.push(`🏘️ Inventory: ${lsParts.join(" · ")}`);
+  } else if (doorsManaged) {
     bullets.push(`🏢 Portfolio Scale: ~${doorsManaged} Listings / Doors Managed`);
+  }
+
+  if (hasLeadForm) {
+    bullets.push(`📩 Lead Capture: Active inquiry / contact form verified on website`);
   }
 
   if (avgPropertyVal && !isProductMarketing && !isHvac) {
@@ -430,12 +447,24 @@ export async function researchCompany(
     // Non-blocking fallback
   }
 
-  // 7. Update company NAP if discovered and not locked
+  // 7. Update company NAP and clean junk brand names if discovered and not locked
   const lockSet = new Set(company.lockedFields || []);
   const updates: Record<string, any> = { updatedAt: new Date() };
+  let resolvedBrandName = company.name;
 
   if (extracted.companyInfo) {
     const info = extracted.companyInfo;
+    if (
+      info.companyName &&
+      !lockSet.has("name") &&
+      (/information\s+about\s+brokerage|open\s+house\s+sign|contact\s+us|about\s+us|meet\s+our|homes?\s+for\s+sale|untitled|^home$/i.test(company.name) ||
+        company.name.length > 48)
+    ) {
+      const { normalizeCompanyName } = await import("../domain/normalize");
+      updates.name = info.companyName;
+      updates.nameKey = normalizeCompanyName(info.companyName) || company.nameKey;
+      resolvedBrandName = info.companyName;
+    }
     if (info.phone && !company.phoneDisplay && !lockSet.has("phone")) {
       updates.phoneDisplay = info.phone;
       updates.phoneE164 = info.phone;
@@ -494,8 +523,33 @@ export async function researchCompany(
   const contactsMap = await getContactsForCompanies(db, [companyId]);
   const currentContacts = contactsMap.get(companyId) ?? [];
 
+  // Also upgrade `employees` dynamically if distinct leadership/team contacts >= 5 were found
+  if (
+    !refreshed.facts?.employees?.value &&
+    currentContacts.filter((c) => Boolean(c.name && !/team \/ inquiries/i.test(c.name))).length >= 5
+  ) {
+    const namedCount = currentContacts.filter((c) => Boolean(c.name && !/team \/ inquiries/i.test(c.name))).length;
+    try {
+      await setFact(db, {
+        companyId,
+        field: "employees",
+        value: `${namedCount}+`,
+        confidence: 0.88,
+        provenance: "PUBLICLY_VERIFIED",
+        sourceType: "website",
+        sourceUrl: firstPage.url,
+        evidenceText: `${namedCount} named team/agent members verified on website`,
+        actor,
+        runId,
+      });
+      factsRecorded++;
+    } catch {
+      // non-blocking
+    }
+  }
+
   const evalCompany: EvalCompany = {
-    name: refreshed.name,
+    name: resolvedBrandName,
     website: refreshed.website,
     state: refreshed.state,
     city: refreshed.city,
@@ -541,7 +595,7 @@ export async function researchCompany(
     state: updates.state || refreshed.state,
     contacts: evalCompany.contacts,
     facts: evalCompany.facts,
-    searchText: `${refreshed.name} ${refreshed.website || ""} ${crawledTextSummary}`,
+    searchText: `${resolvedBrandName} ${refreshed.website || ""} ${pages[0]?.title || ""} ${pages[0]?.metaDescription || ""} ${(pages[0]?.cleanText || "").slice(0, 700)}`,
     allowMarketingAndTechVendors: isProductMarketingMarket,
     targetKeywords: kwList,
     subNiche: activeRule?.discovery?.subNiche,
@@ -555,7 +609,7 @@ export async function researchCompany(
     state: updates.state || refreshed.state,
     contacts: evalCompany.contacts,
     facts: evalCompany.facts,
-    searchText: `${refreshed.name} ${refreshed.website || ""} ${crawledTextSummary}`,
+    searchText: `${resolvedBrandName} ${refreshed.website || ""} ${crawledTextSummary}`,
   });
   if (preferredBonus.bonusPoints > 0) {
     scoreBreakdown.icpScore = Math.min(100, scoreBreakdown.icpScore + preferredBonus.bonusPoints);
@@ -564,14 +618,16 @@ export async function researchCompany(
     else if (scoreBreakdown.icpScore >= 70) scoreBreakdown.grade = "B";
   }
 
+  // Run post-crawl anti-dump ONLY on company identity zone (brand name + homepage title + meta + hero), never footer agency credits
+  const identityHeroText = `${pages[0]?.metaDescription || ""} ${(pages[0]?.cleanText || "").slice(0, 700)}`;
   const postCrawlOffNiche =
     kwList.length > 0 &&
     isOffNicheSearchResult({
-      title: `${refreshed.name} ${pages[0]?.title || ""}`,
+      title: `${resolvedBrandName} ${pages[0]?.title || ""}`,
       domain: refreshed.domain || refreshed.website || "",
       targetKeyword: kwList.join(" "),
       subNiche: activeRule?.discovery?.subNiche,
-      content: crawledTextSummary.slice(0, 3500),
+      content: identityHeroText,
       negativeKeywords: activeRule?.discovery?.negativeKeywords,
       businessType: activeRule?.businessType,
     });
@@ -582,28 +638,41 @@ export async function researchCompany(
     evalCompany.facts.niche_verified?.value === "NO" ||
     evalCompany.facts.casual_host_only?.value === "YES";
   const phoneRequiredByGate = activeRule?.gate?.requirePhone !== false;
+  const missingPhoneBlock = phoneRequiredByGate && !verifiedNanpPhone;
   const minScoreRequired =
     typeof activeRule?.scoring?.minScore === "number" && Number.isFinite(activeRule.scoring.minScore)
       ? activeRule.scoring.minScore
       : 60;
   const scoreBelowThreshold = scoreBreakdown.icpScore < minScoreRequired;
+  const failedEvalChecks = evaluation.checks.filter((c) => c.required && c.status === "FAIL").map((c) => c.detail || c.label);
   const finalStatus =
     !gateResult.passed ||
     evaluation.verdict === "FAIL" ||
     isHardOffNiche ||
     scoreBelowThreshold ||
-    (phoneRequiredByGate && !verifiedNanpPhone)
+    missingPhoneBlock
       ? "DISQUALIFIED"
       : "NEEDS_REVIEW";
+  if (postCrawlOffNiche && !gateResult.reasons.some((r) => r.includes("off-niche") || r.includes("ICP niche"))) {
+    gateResult.reasons.push("off-niche or excluded website identity");
+  }
+  if (missingPhoneBlock && !gateResult.reasons.includes("no phone number")) {
+    gateResult.reasons.push("no verified US phone number");
+  }
+  if (evaluation.verdict === "FAIL") {
+    for (const d of failedEvalChecks) {
+      if (!gateResult.reasons.includes(d)) gateResult.reasons.push(d);
+    }
+  }
   if (scoreBelowThreshold) {
     gateResult.reasons.push(`ICP score ${scoreBreakdown.icpScore}/100 below minimum ${minScoreRequired}/100`);
   }
   updates.status = finalStatus;
 
   const battlecard = buildColdCallerBattlecard({
-    companyName: refreshed.name,
-    city: refreshed.city,
-    state: refreshed.state,
+    companyName: resolvedBrandName,
+    city: updates.city || refreshed.city,
+    state: updates.state || refreshed.state,
     primaryContact: primaryDm && primaryDm.name ? { name: primaryDm.name, title: primaryDm.title } : null,
     facts: (refreshed.facts as FactMap) || {},
     score: scoreBreakdown.icpScore,
@@ -617,8 +686,8 @@ export async function researchCompany(
   if (!refreshed.notes) {
     updates.notes = "";
   }
-  if (!gateResult.passed) {
-    updates.researchSummary = `Not added to CRM — missing required: ${gateResult.reasons.join(", ")}`;
+  if (finalStatus === "DISQUALIFIED" && gateResult.reasons.length > 0) {
+    updates.researchSummary = `Not added to CRM — ${gateResult.reasons.join("; ")}`;
   }
 
   await db.update(companies).set(updates).where(eq(companies.id, companyId));
@@ -667,7 +736,7 @@ export async function researchCompany(
 
   return {
     companyId,
-    companyName: refreshed.name,
+    companyName: resolvedBrandName,
     domain: refreshed.domain ?? "",
     status: finalStatus,
     pagesCrawled: pages.length,

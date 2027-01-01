@@ -113,11 +113,11 @@ const COMMERCIAL_RE_TEMPLATES: Array<(kw: string, city: string, stateName: strin
 ];
 
 const RESIDENTIAL_TEMPLATES: Array<(kw: string, city: string, stateName: string) => string> = [
-  (kw, city, st) => `${kw} in ${city}, ${st}`,
+  (kw, city, st) => `${kw} in ${city}, ${st} "homes for sale" OR "our agents"`,
   (kw, city, st) => `${kw} residential ${city} ${st} "meet our team" OR "about us" phone`,
-  (kw, city, st) => `${kw} ${city} ${st} official website contact us`,
-  (kw, city, st) => `${kw} residential services ${city} ${st} phone number`,
-  (kw, city, st) => `${kw} ${city} ${st} "our agents" OR "our team" OR "owner"`,
+  (kw, city, st) => `${kw} ${city} ${st} official website contact us phone`,
+  (kw, city, st) => `${kw} ${city} ${st} "active listings" OR "featured listings" phone`,
+  (kw, city, st) => `${kw} ${city} ${st} "our agents" OR "managing broker" OR "broker owner"`,
 ];
 
 const HVAC_TEMPLATES: Array<(kw: string, city: string, stateName: string) => string> = [
@@ -279,9 +279,9 @@ export function buildQueryPlan(input: {
   return plan;
 }
 
-const JUNK_PATH = /\/(blog|news|article|articles|post|posts|guide|guides|best|top|directory|category|categories|tag|tags|compare|comparison|review|reviews|answers|questions|forum|wiki|careers|jobs|sitemap|privacy-policy|terms-of-use|terms-of-service|cookie-policy|accessibility|404)(\/|-|$|\.xml)/i;
+const JUNK_PATH = /\/(blog|news|article|articles|post|posts|guide|guides|best|top|directory|category|categories|tag|tags|compare|comparison|review|reviews|answers|questions|forum|wiki|careers|jobs|sitemap|privacy-policy|terms-of-use|terms-of-service|cookie-policy|accessibility|404|iabs|information-about-brokerage-services|consumer-protection-notice)(\/|-|$|\.xml|\.pdf)/i;
 const LISTICLE_TITLE =
-  /\b(top|best)\s+\d+|\b\d+\s+(best|top)\b|^\s*(top|best)\b|\blist of\b|\bdirectory\b|\bnear me\b|\bcompar(e|ison)\b|\bvs\.?\s|\bhow (to|much)\b|\bcost of\b|\bguide\b|\bwhat is\b|\bwhat it means\b|\bwhy (you|hire|choose)\b|\breasons to\b|\btips (for|to)\b|\bsigns (of|you)\b|\bbenefits of\b|\beverything you need\b|\bsitemap\s+on\b|\bcareers,?\s*perks\b/i;
+  /\b(top|best)\s+\d+|\b\d+\s+(best|top)\b|^\s*(top|best)\b|\blist of\b|\bdirectory\b|\bnear me\b|\bcompar(e|ison)\b|\bvs\.?\s|\bhow (to|much)\b|\bcost of\b|\bguide\b|\bwhat is\b|\bwhat it means\b|\bwhy (you|hire|choose)\b|\breasons to\b|\btips (for|to)\b|\bsigns (of|you)\b|\bbenefits of\b|\beverything you need\b|\bsitemap\s+on\b|\bcareers,?\s*perks\b|\binformation about brokerage services\b|\bconsumer protection notice\b/i;
 
 const HEADLINE_PATTERNS = [
   /\b(what it means|why you should|why hire|why choose|top reasons|reasons to|how to|things to know|tips for|signs you need|when to replace|is it time|pros and cons|difference between|everything you need|guide to|benefits of|reviews for|complaints about)\b/i,
@@ -393,12 +393,18 @@ export function isOffNicheSearchResult(input: {
   const titleAndDomain = `${titleLower} ${domainLower}`;
   const fullText = `${titleLower} ${domainLower} ${contentLower}`;
 
-  // 1. Check user-specified negative keywords against title and domain
+  // 1. Check user-specified negative keywords against title and domain (split long clauses safely)
   if (input.negativeKeywords && input.negativeKeywords.length > 0) {
     for (const neg of input.negativeKeywords) {
-      const cleanNeg = neg.trim().toLowerCase();
-      if (cleanNeg.length >= 3 && titleAndDomain.includes(cleanNeg)) {
+      const cleanNeg = neg.trim().toLowerCase().replace(/[.!?]+$/, "");
+      if (!cleanNeg) continue;
+      if (cleanNeg.length >= 3 && cleanNeg.split(/\s+/).length <= 4 && titleAndDomain.includes(cleanNeg)) {
         return true;
+      }
+      if (/solo\s+agents?|one-person|individual\s+agent/i.test(cleanNeg)) {
+        if (/\b(solo\s+agent|individual\s+agent|one-person\s+operation)\b/i.test(titleAndDomain)) {
+          return true;
+        }
       }
     }
   }
@@ -424,17 +430,20 @@ export function isOffNicheSearchResult(input: {
     );
 
   if (!userWantsMarketingOrTech) {
+    // Check vendor domains and vendor IDENTITY headlines/hero copy only (never footer "website design by" credits)
+    const identityWindow = `${titleLower} ${domainLower} ${contentLower.slice(0, 650)}`;
     if (
-      /webdesign|webdev|digitalmarketing|seoagency|marketingagency|mediagroup|designstudio|creativeagency|softwaresolutions|appdev|itservices|realtorwebsites|realestateschool|logistics|freight|trucking|drayage|supplychain|movers|vanlines|autotransport|courier|warehousing|fulfillment|staffing/i.test(
+      /webdesign|webdev|digitalmarketing|seoagency|marketingagency|mediagroup|designstudio|creativeagency|softwaresolutions|appdev|itservices|realtorwebsites|realestateschool|logistics|freight|trucking|drayage|supplychain|movers|vanlines|autotransport|courier|warehousing|fulfillment|staffing|datasetlabs/i.test(
         domainLower
-      )
+      ) ||
+      (/\.(?:ai|io)$/.test(domainLower) && /\b(ai\s*platform|analytics\s*platform|data\s*platform|saas|api\s*documentation|machine\s*learning)\b/i.test(identityWindow))
     ) {
       return true;
     }
 
     if (
-      /\b(web\s*design(?:\s+agency|\s+company|\s+for|\s+services|\s+studio)?|website\s*design|website\s*development|custom\s*websites?\s*for|digital\s*marketing\s*(?:agency|company|services)|seo\s*(?:agency|company|services|experts|for\s+realtors|for\s+real\s+estate|for\s+contractors)|ppc\s*(?:agency|management)|social\s*media\s*marketing\s*agency|branding\s*agency|lead\s*generation\s*(?:agency|company|for)|marketing\s*(?:agency|solutions|company)\s*for\s*(?:realtors|real\s*estate|hvac|contractors|property\s*managers)|idx\s*website|real\s*estate\s*crm|property\s*management\s*software|vacation\s*rental\s*software|real\s*estate\s*school|licensing\s*course|exam\s*prep|virtual\s*assistant\s*company|logistics\s*(?:company|services|solutions|group|management)|freight\s*(?:broker|brokerage|forwarding|forwarder|services|company|shipping|transport)|trucking\s*(?:company|services|dispatch)|drayage|3pl\b|third[- ]party\s*logistics|supply\s*chain\s*(?:management|solutions|company)|cargo\s*(?:shipping|transport)|warehouse\s*(?:distribution|logistics|fulfillment)|courier\s*(?:service|company)|moving\s*(?:company|services|and\s*storage)|local\s*movers|long\s*distance\s*movers|van\s*lines|auto\s*transport|fleet\s*management|staffing\s*(?:agency|firm|company)|recruiting\s*(?:agency|firm)|accounting\s*firm|cpa\s*firm)\b/i.test(
-        fullText
+      /\b(web\s*design(?:\s+agency|\s+company|\s+for|\s+services|\s+studio)?|website\s*design(?:\s+agency|\s+company)?|website\s*development\s*(?:agency|company)|custom\s*websites?\s*for|digital\s*marketing\s*(?:agency|company|services)|seo\s*(?:agency|company|services|experts|for\s+realtors|for\s+real\s+estate|for\s+contractors)|ppc\s*(?:agency|management)|social\s*media\s*marketing\s*agency|branding\s*agency|lead\s*generation\s*(?:agency|company|for)|marketing\s*(?:agency|solutions|company)\s*for\s*(?:realtors|real\s*estate|hvac|contractors|property\s*managers)|idx\s*website\s*(?:provider|builder|design)|real\s*estate\s*crm\s*(?:software|platform)|property\s*management\s*software|vacation\s*rental\s*software|real\s*estate\s*school|licensing\s*course|exam\s*prep|virtual\s*assistant\s*company|ai\s*(?:data|analytics|platform|copilot)\s*for|data\s*platform\s*for|logistics\s*(?:company|services|solutions|group|management)|freight\s*(?:broker|brokerage|forwarding|forwarder|services|company|shipping|transport)|trucking\s*(?:company|services|dispatch)|drayage|3pl\b|third[- ]party\s*logistics|supply\s*chain\s*(?:management|solutions|company)|cargo\s*(?:shipping|transport|services)|warehouse\s*(?:distribution|logistics|fulfillment)|courier\s*(?:service|company|delivery)|moving\s*(?:company|services|and\s*storage)|local\s*movers|long\s*distance\s*movers|van\s*lines|auto\s*transport|fleet\s*management|staffing\s*(?:agency|firm|company)|recruiting\s*(?:agency|firm)|accounting\s*firm|cpa\s*firm)\b/i.test(
+        identityWindow
       )
     ) {
       return true;

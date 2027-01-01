@@ -1435,3 +1435,69 @@ export async function purgeJunkAndOptimizeStorageAction() {
     return { ok: false, error: err.message || "Failed to optimize storage." };
   }
 }
+
+export async function parseIcpBriefAction(brief: string) {
+  try {
+    const db = await getDb();
+    await requirePermission(db, "discoverLeads");
+    const { parseIcpBrief } = await import("@/server/domain/icp-parser");
+    const parsed = await parseIcpBrief(brief);
+    return { ok: true, parsed };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Failed to parse ICP brief." };
+  }
+}
+
+export async function getAutopilotDashboardAction() {
+  try {
+    const db = await getDb();
+    await requireOwnerOrManager(db);
+    const { market } = await getActiveContext(db);
+    const { getAutopilotDashboardSnapshot } = await import("@/server/research/autopilot");
+    const snapshot = await getAutopilotDashboardSnapshot(db, market?.id);
+    return { ok: true, snapshot };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Failed to load Auto-Pilot status." };
+  }
+}
+
+export async function saveAutopilotConfigAction(config: import("@/server/domain/autopilot").LeadAutopilotConfig) {
+  try {
+    const db = await getDb();
+    const { activeMember } = await requireOwnerOrManager(db);
+    const { market } = await getActiveContext(db);
+    const {
+      saveLeadAutopilotConfig,
+      getAutopilotDashboardSnapshot,
+    } = await import("@/server/research/autopilot");
+    await saveLeadAutopilotConfig(db, config, activeMember.name || "Owner");
+    const snapshot = await getAutopilotDashboardSnapshot(db, market?.id);
+    revalidatePath("/discover");
+    return { ok: true, snapshot };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Failed to save Auto-Pilot settings." };
+  }
+}
+
+export async function triggerAutopilotNowAction(memberId?: string) {
+  try {
+    const db = await getDb();
+    const { activeMember } = await requireOwnerOrManager(db);
+    const { market } = await getActiveContext(db);
+    const {
+      runAutopilotTick,
+      getAutopilotDashboardSnapshot,
+    } = await import("@/server/research/autopilot");
+    const tickRes = await runAutopilotTick(db, {
+      actor: `${activeMember.name || "Owner"} (Manual Auto-Pilot)`,
+      forceMemberId: memberId,
+      waitForCompletion: false,
+    });
+    const snapshot = await getAutopilotDashboardSnapshot(db, market?.id);
+    revalidatePath("/discover");
+    revalidatePath("/caller");
+    return { ...tickRes, snapshot };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Failed to launch Auto-Pilot refill." };
+  }
+}

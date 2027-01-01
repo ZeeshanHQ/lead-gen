@@ -288,7 +288,45 @@ export function matchesCustomMustHave(
     );
   }
 
-  const doorsMatch = req.match(/(\d+)\+?\s*doors?(?:\s*managed)?/i);
+  if (/\b(active\s*listings?|property\s*listings?|homes?\s*for\s*sale|listings?)\b/.test(req)) {
+    const minListMatch = req.match(/(\d+)\+?\s*(?:active\s+)?listings?/i);
+    const reqList = minListMatch ? Number(minListMatch[1]) : 1;
+    const rawList = facts.active_listings && facts.active_listings !== "UNKNOWN"
+      ? Number(String(facts.active_listings).replace(/\D/g, ""))
+      : facts.doors_managed && facts.doors_managed !== "UNKNOWN"
+      ? Number(String(facts.doors_managed).replace(/\D/g, ""))
+      : 0;
+    if (Number.isFinite(rawList) && rawList >= reqList) return true;
+    return /\b(active\s+listings?|featured\s+listings?|homes?\s+for\s+sale|properties?\s+for\s+sale|mls\s*#|idx)\b/i.test(
+      corpus
+    );
+  }
+
+  if (/\b(sold\s*listings?|recently\s*sold|closed\s*sales)\b/.test(req)) {
+    return (
+      Boolean(facts.sold_listings && facts.sold_listings !== "UNKNOWN") ||
+      /\b(recently\s+sold|sold\s+properties|homes\s+sold|sold\s+listings|past\s+sales)\b/i.test(corpus)
+    );
+  }
+
+  if (/\b(lead\s*form|inquiry\s*form|contact\s*form|booking\s*form)\b/.test(req)) {
+    return (
+      facts.lead_form === "YES" ||
+      facts.quote_form === "YES" ||
+      facts.online_booking === "YES"
+    );
+  }
+
+  if (/\b(meta\s*ads|facebook\s*ads|instagram\s*ads|paid\s*ads|google\s*ads)\b/.test(req)) {
+    return (
+      facts.google_ads === "YES" ||
+      facts.meta_ads === "YES" ||
+      facts.bleeding_ads === "YES" ||
+      facts.zillow_advertiser === "YES"
+    );
+  }
+
+  const doorsMatch = req.match(/(\d+)\+?\s*(?:doors?|units?)(?:\s*managed)?/i);
   if (doorsMatch) {
     const reqDoors = Number(doorsMatch[1]);
     if (facts.doors_managed && facts.doors_managed !== "UNKNOWN") {
@@ -353,12 +391,12 @@ export function evaluateGate(gateIn: Partial<LeadGate> | null | undefined, input
     Boolean(input.allowMarketingAndTechVendors) ||
     MARKETING_OR_CUSTOM_TARGET_RE.test(joinedTarget);
 
-  // Hard anti-dump checks — NEVER block agencies/software/marketing/content when user targets them or Product Marketing!
+  // Hard anti-dump checks — check website domain and company IDENTITY text only, never footer agency credits
   if (
     !skipOffNicheVendorBlock &&
     (f.off_niche_vendor === "YES" ||
       OFF_NICHE_DOMAIN_RE.test(input.website || "") ||
-      (input.searchText && OFF_NICHE_VENDOR_LEAD_RE.test(input.searchText)))
+      (input.searchText && OFF_NICHE_VENDOR_LEAD_RE.test(input.searchText.slice(0, 750))))
   ) {
     extraReasons.push("off-niche B2B/industrial company (web dev, marketing, logistics, or software)");
   }
@@ -729,6 +767,11 @@ export function passesLeadRowGate(
         }
       }
     }
+  }
+
+  // Soft size & listings checks when explicit user rules filter staged leads
+  if (ruleConfig?.size?.minEmployees && ruleConfig.size.minEmployees >= 3) {
+    if (fv("one_person_operation") === "YES") return false;
   }
 
   return true;

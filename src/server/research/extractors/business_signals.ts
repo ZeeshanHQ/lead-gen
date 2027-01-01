@@ -44,13 +44,36 @@ export function extractBusinessSignals(pages: CrawledPage[]): FactCandidate[] {
       }
     }
 
-    // 3. Quote Form
-    if (!discovered.has("quote_form")) {
-      const quotePat = /\b(?:request|get)\s+a\s+(?:free\s+)?(?:quote|estimate)\b/i;
+    // 3. Quote Form / Website Buyer Inquiry Form
+    if (!discovered.has("lead_form") || !discovered.has("quote_form")) {
       const $ = cheerio.load(html);
-      const hasForm = $("form").length > 0;
-      const snippet = extractSnippet(text, quotePat);
-      if (hasForm && snippet) {
+      const hasInteractiveForm =
+        $("form").filter((_, el) => {
+          const fHtml = ($(el).html() || "").toLowerCase();
+          return (
+            fHtml.includes("email") ||
+            fHtml.includes("phone") ||
+            fHtml.includes("message") ||
+            fHtml.includes("inquiry") ||
+            fHtml.includes("schedule")
+          );
+        }).length > 0;
+      const inquiryPat =
+        /\b(?:request|get)\s+a\s+(?:free\s+)?(?:quote|estimate|showing|tour|consultation|valuation)\b|\b(?:schedule\s+a\s+showing|contact\s+an\s+agent|inquire\s+now|home\s+valuation|talk\s+to\s+an\s+agent)\b/i;
+      const snippet = extractSnippet(text, inquiryPat);
+      if (hasInteractiveForm && !discovered.has("lead_form")) {
+        facts.push({
+          key: "lead_form",
+          value: "YES",
+          confidence: 0.94,
+          evidenceSnippet: snippet
+            ? `Active inquiry / lead capture form detected: "${snippet}"`
+            : `Interactive inquiry / contact form verified on ${page.path}`,
+          sourceUrl: page.url,
+        });
+        discovered.add("lead_form");
+      }
+      if (!discovered.has("quote_form") && hasInteractiveForm && /\b(?:quote|estimate)\b/i.test(snippet || "")) {
         facts.push({
           key: "quote_form",
           value: "YES",
@@ -229,15 +252,20 @@ export function extractBusinessSignals(pages: CrawledPage[]): FactCandidate[] {
       }
 
       // 10c. Team roster / agent cards count on team or about pages
-      if (!discovered.has("employees") && (page.path.includes("team") || page.path.includes("agent") || page.path.includes("about") || page.path.includes("staff") || page.path.includes("realtor"))) {
+      if (
+        !discovered.has("employees") &&
+        /(?:team|agent|about|staff|realtor|broker|people|roster)/i.test(page.path)
+      ) {
         const $ = cheerio.load(html);
-        const cardCount = $(".team-member, .team-card, [class*='agent-card'], [class*='member-card'], [class*='agent-item'], .person-card, .bio-card").length;
-        if (cardCount >= 3 && cardCount <= 150) {
+        const cardCount = $(
+          ".team-member, .team-card, [class*='agent-card'], [class*='member-card'], [class*='agent-item'], [class*='agent-box'], [class*='realtor-card'], [class*='staff-card'], .person-card, .bio-card"
+        ).length;
+        if (cardCount >= 3 && cardCount <= 250) {
           facts.push({
             key: "employees",
             value: `${cardCount}`,
-            confidence: 0.85,
-            evidenceSnippet: `${cardCount} team member profiles displayed on roster page`,
+            confidence: 0.87,
+            evidenceSnippet: `${cardCount} team/agent profiles displayed on roster page`,
             sourceUrl: page.url,
           });
           discovered.add("employees");
@@ -279,13 +307,26 @@ export function extractBusinessSignals(pages: CrawledPage[]): FactCandidate[] {
         if (hasGoogleGuaranteed) channels.push("Google Guaranteed / LSA");
         const channelText = channels.join(" + ");
 
-        facts.push({
-          key: "google_ads",
-          value: "YES",
-          confidence: 0.96,
-          evidenceSnippet: `Active paid ad tracking detected: ${channelText}`,
-          sourceUrl: page.url,
-        });
+        if (hasGoogleAds || hasGoogleGuaranteed) {
+          facts.push({
+            key: "google_ads",
+            value: "YES",
+            confidence: 0.96,
+            evidenceSnippet: `Active paid search tracking detected: ${channelText}`,
+            sourceUrl: page.url,
+          });
+          discovered.add("google_ads");
+        }
+        if (hasMetaAds && !discovered.has("meta_ads")) {
+          facts.push({
+            key: "meta_ads",
+            value: "YES",
+            confidence: 0.96,
+            evidenceSnippet: `Meta / Facebook Ads Pixel detected (fbq/fbevents.js)`,
+            sourceUrl: page.url,
+          });
+          discovered.add("meta_ads");
+        }
         facts.push({
           key: "bleeding_ads",
           value: "YES",
@@ -293,7 +334,6 @@ export function extractBusinessSignals(pages: CrawledPage[]): FactCandidate[] {
           evidenceSnippet: `Actively running paid ads (${channelText})`,
           sourceUrl: page.url,
         });
-        discovered.add("google_ads");
         discovered.add("bleeding_ads");
       }
     }
@@ -355,6 +395,84 @@ export function extractBusinessSignals(pages: CrawledPage[]): FactCandidate[] {
             });
             discovered.add("doors_managed");
           }
+        }
+      }
+    }
+
+    // 14b. Active & Recently Sold Property Listings Count (IDX / Portfolio Depth)
+    if (!discovered.has("active_listings")) {
+      const explicitListingsMatch =
+        /\b(\d{1,4})\+?\s+(?:active\s+listings?|featured\s+listings?|homes?\s+for\s+sale|properties?\s+for\s+sale|current\s+listings?)\b/i.exec(
+          text
+        );
+      if (explicitListingsMatch && explicitListingsMatch[1]) {
+        const count = parseInt(explicitListingsMatch[1], 10);
+        if (count >= 1 && count <= 5000) {
+          facts.push({
+            key: "active_listings",
+            value: `${count}`,
+            confidence: 0.91,
+            evidenceSnippet: explicitListingsMatch[0],
+            sourceUrl: page.url,
+          });
+          discovered.add("active_listings");
+          if (!discovered.has("doors_managed") && count >= 5) {
+            facts.push({
+              key: "doors_managed",
+              value: `${count}`,
+              confidence: 0.85,
+              evidenceSnippet: `${explicitListingsMatch[0]} (verified inventory)`,
+              sourceUrl: page.url,
+            });
+            discovered.add("doors_managed");
+          }
+        }
+      } else {
+        const $ = cheerio.load(html);
+        const cardSelCount = $(
+          "[class*='listing-card'], [class*='property-card'], [class*='idx-listing'], [class*='home-card'], [class*='featured-property']"
+        ).length;
+        const priceMatches = (text.match(/\$\d{3},\d{3}\b/g) || []).length;
+        const inferredCount = cardSelCount >= 3 ? cardSelCount : priceMatches >= 4 ? priceMatches : 0;
+        if (inferredCount >= 3) {
+          facts.push({
+            key: "active_listings",
+            value: `${inferredCount}+`,
+            confidence: 0.84,
+            evidenceSnippet: `${inferredCount}+ live property listings detected on website`,
+            sourceUrl: page.url,
+          });
+          discovered.add("active_listings");
+          if (!discovered.has("doors_managed") && inferredCount >= 5) {
+            facts.push({
+              key: "doors_managed",
+              value: `${inferredCount}+`,
+              confidence: 0.82,
+              evidenceSnippet: `${inferredCount}+ property cards / inventory items found`,
+              sourceUrl: page.url,
+            });
+            discovered.add("doors_managed");
+          }
+        }
+      }
+    }
+
+    if (!discovered.has("sold_listings")) {
+      const soldMatch =
+        /\b(\d{1,4})\+?\s+(?:recently\s+)?(?:sold\s+(?:properties|homes|listings)|homes\s+sold|properties\s+sold|closed\s+(?:transactions|sales))\b/i.exec(
+          text
+        );
+      if (soldMatch && soldMatch[1]) {
+        const soldCount = parseInt(soldMatch[1], 10);
+        if (soldCount >= 1 && soldCount <= 10000) {
+          facts.push({
+            key: "sold_listings",
+            value: `${soldCount}`,
+            confidence: 0.89,
+            evidenceSnippet: soldMatch[0],
+            sourceUrl: page.url,
+          });
+          discovered.add("sold_listings");
         }
       }
     }

@@ -52,9 +52,10 @@ const SERVICE_RULES: ServiceRule[] = [
   {
     key: "residential",
     patterns: [
-      /\bresidential\s+(?:hvac|heating|air\s+conditioning|cooling|services?|customers?|real\s+estate|properties|property\s+management|brokerage|solar|roofing|plumbing|sales|leasing)\b/i,
+      /\bresidential\s+(?:hvac|heating|air\s+conditioning|cooling|services?|customers?|real\s+estate|properties|property\s+management|brokerage|solar|roofing|plumbing|sales|leasing|listings?|homes?)\b/i,
       /\bfor\s+(?:homeowners|patients|families|home\s+buyers|home\s+sellers)\b/i,
       /\bhome\s+(?:comfort|heating|cooling|buyers|sellers|owners)\b/i,
+      /\b(?:homes?\s+for\s+sale|featured\s+listings?|active\s+listings?|mls\s+(?:search|listings?)|buying\s+(?:a\s+)?home|selling\s+(?:a\s+)?home|buyers?\s+and\s+sellers?)\b/i,
       /\b(?:single[- ]family\s+homes?|luxury\s+homes?|condos?\s+and\s+townhomes?|vacation\s+rentals?|short[- ]term\s+rentals?|vacation\s+homes?|airbnb\s+management)\b/i,
       /\b(?:family\s+medicine|family\s+dentistry|patient-centered\s+care)\b/i,
       /\bresidential\s+specialist\b/i,
@@ -261,8 +262,15 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
   }
 
   // 4. Enforce Commercial vs Residential Polarity when website has clear focus
+  // Guard: never mark a Real Estate site residential=NO if any residential/buying/listing cues appear in full text!
   if (combinedText.length > 150) {
-    const hasResidential = discovered.has("residential") || discovered.has("str_vacation_rental");
+    const hasResidential =
+      discovered.has("residential") ||
+      discovered.has("str_vacation_rental") ||
+      (isRealEstateOrStrTarget &&
+        /\b(homes?\s+for\s+sale|buy\s+a\s+home|sell\s+your\s+home|residential|realtor|single[- ]family|featured\s+listings?)\b/i.test(
+          combinedText
+        ));
     const hasCommercial = discovered.has("commercial");
 
     if (hasCommercial && !hasResidential) {
@@ -279,6 +287,14 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
         value: "NO",
         confidence: 0.86,
         evidenceSnippet: "Exclusively residential focus evidenced on crawled pages (no commercial services listed)",
+        sourceUrl: primaryUrl,
+      });
+    } else if (hasResidential && !discovered.has("residential")) {
+      discovered.set("residential", {
+        key: "residential",
+        value: "YES",
+        confidence: 0.88,
+        evidenceSnippet: "Residential brokerage / homes for sale activity evidenced on website",
         sourceUrl: primaryUrl,
       });
     }
@@ -402,43 +418,63 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
           sourceUrl: primaryUrl,
         });
       } else {
-        // 1. Exact whole-word phrase match (1-word keywords must match in identity zone; multi-word phrases can match in identity zone or body)
-        for (const kw of effectiveKeywords) {
-          const kwClean = kw.trim().toLowerCase();
-          if (kwClean.length < 3) continue;
-          const isMultiWord = /\s/.test(kwClean);
-          if (
-            hasWholePhrase(identityLower, kwClean) ||
-            (isMultiWord && kwClean.length >= 8 && hasWholePhrase(fullLower, kwClean))
-          ) {
-            matchedKeyword = kw;
-            break;
-          }
-        }
+        // 1. Check Identity Zone first (title + meta + domain/url + hero 550 chars) so passing mentions
+        //    in a SaaS vendor's "Industries we serve" footer never falsely pass niche verification.
+        const isTechVendorIdentity =
+          !userWantsMarketingOrTech &&
+          (/\.(?:ai|io)\b/i.test(primaryUrl) ||
+            /\b(ai\s*platform|data\s*platform|analytics\s*platform|machine\s*learning|dataset|saas\s*platform|api\s*integration|developer\s*tools)\b/i.test(
+              identityLower
+            )) &&
+          !/\b(real\s*estate\s*(?:brokerage|group|team)|realtor|realty|property\s*management)\b/i.test(identityLower);
 
-        if (!matchedKeyword) {
-          for (const phrase of DOMAIN_ANCHOR_PHRASES) {
-            if (hasWholePhrase(joinedKeywords, phrase) && hasWholePhrase(fullLower, phrase)) {
-              matchedKeyword = phrase;
+        if (isTechVendorIdentity) {
+          discovered.set("off_niche_vendor", {
+            key: "off_niche_vendor",
+            value: "YES",
+            confidence: 0.95,
+            evidenceSnippet: "Software / AI / SaaS platform outside target ICP",
+            sourceUrl: primaryUrl,
+          });
+        } else {
+          for (const kw of effectiveKeywords) {
+            const kwClean = kw.trim().toLowerCase();
+            if (kwClean.length < 3) continue;
+            if (hasWholePhrase(identityLower, kwClean)) {
+              matchedKeyword = kw;
               break;
             }
           }
-        }
 
-        // 2. Real Estate / STR specific anchor match ONLY when targetKeywords are Real Estate / STR
-        const isRealEstateOrStrTarget =
-          /\b(real\s*estate|realtor|realty|broker|property\s*management|vacation\s*rental|short[- ]term\s*rental|airbnb|vrbo|co-?host|corporate\s*housing|furnished|multifamily|leasing|cabin|villa|beach\s*house)\b/i.test(
-            joinedKeywords
-          );
-
-        if (!matchedKeyword && isRealEstateOrStrTarget) {
-          const reMatch = fullLower.match(
-            /\b(real\s+estate|realtors?|realty|brokerage|property\s+manag(?:ement|er|ers)|vacation\s+rentals?|short[- ]term\s+rentals?|airbnb|vrbo|co-?host(?:ing)?|corporate\s+housing|furnished\s+(?:apartments?|housing|rentals?)|serviced\s+apartments?|multifamily\s+(?:housing|properties|management)|tenant\s+representation|commercial\s+leasing|vacation\s+homes?|cabin\s+rentals?|villa\s+rentals?|beach\s+house\s+rentals?|guesty|hostaway|hospitable|ownerrez|appfolio|buildium)\b/i
-          );
-          if (reMatch) {
-            matchedKeyword = reMatch[0];
+          if (!matchedKeyword) {
+            for (const phrase of DOMAIN_ANCHOR_PHRASES) {
+              if (
+                hasWholePhrase(joinedKeywords, phrase) &&
+                (hasWholePhrase(identityLower, phrase) ||
+                  (phrase.length >= 10 && hasWholePhrase(fullLower, phrase)))
+              ) {
+                matchedKeyword = phrase;
+                break;
+              }
+            }
           }
-        }
+
+          // 2. Real Estate / STR specific anchor match ONLY when targetKeywords are Real Estate / STR
+          if (!matchedKeyword && isRealEstateOrStrTarget) {
+            const reIdentityPat =
+              /\b(real\s+estate|realtors?|realty|brokerage|property\s+manag(?:ement|er|ers)|vacation\s+rentals?|short[- ]term\s+rentals?|airbnb|vrbo|co-?host(?:ing)?|corporate\s+housing|homes?\s+for\s+sale|featured\s+listings?)\b/i;
+            const idMatch = identityLower.match(reIdentityPat);
+            if (idMatch) {
+              matchedKeyword = idMatch[0];
+            } else {
+              // Secondary check: require >= 2 distinct real estate industry signals on body pages (never 1 incidental word)
+              const hasListingsSignal = /\b(homes?\s+for\s+sale|active\s+listings?|featured\s+listings?|mls\s*#|idx|multiple\s+listing\s+service|open\s+house)\b/i.test(fullLower);
+              const hasBrokerageSignal = /\b(real\s+estate\s+(?:brokerage|team|group|agency|agents?)|managing\s+broker|principal\s+broker|licensed\s+agents?|realty)\b/i.test(fullLower);
+              if (hasListingsSignal && hasBrokerageSignal) {
+                matchedKeyword = "real estate brokerage & listings";
+              }
+            }
+          }
 
         // 3. Universal multi-token Identity Zone match for ANY custom ICP (zero industry hardcoding):
         //    Requires >=2 distinct meaningful tokens from a multi-word keyword (or the sole token of a 1-word keyword)
@@ -471,6 +507,7 @@ export function extractServices(pages: CrawledPage[], ruleConfig?: RuleConfig): 
           }
         }
       }
+      } // close else for isCivicOrBankNoise & isTechVendorIdentity
     }
 
     // Strict niche-match gate: NEVER let an HVAC or Real Estate/STR signal falsely verify

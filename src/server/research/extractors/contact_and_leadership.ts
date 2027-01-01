@@ -111,6 +111,7 @@ function findNearbyPhoneAndEmail(
 }
 
 export function extractCompanyInfo(pages: CrawledPage[]): CompanyInfoCandidate {
+  let foundCompanyName: string | null = null;
   let foundPhone: string | null = null;
   let foundStreet: string | null = null;
   let foundCity: string | null = null;
@@ -119,6 +120,23 @@ export function extractCompanyInfo(pages: CrawledPage[]): CompanyInfoCandidate {
   let evidenceSnippet = "";
   let sourceUrl = "";
   const allDiscoveredPhones: string[] = [];
+
+  const JUNK_BRAND_NAME_RE =
+    /^(home|homepage|welcome|index|contact(\s+us)?|about(\s+us)?|our\s+team|meet\s+(the\s+team|our\s+agents)|agents|listings|featured\s+listings|open\s+house(\s+sign)?|information\s+about\s+brokerage\s+services|trec|privacy\s+policy|terms|untitled)$/i;
+
+  const pickCleanBrandName = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    const cleaned = raw
+      .replace(/[®™©]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length < 2 || cleaned.length > 65) return null;
+    if (JUNK_BRAND_NAME_RE.test(cleaned)) return null;
+    if (/information\s+about\s+brokerage\s+services|open\s+house\s+sign|consumer\s+protection\s+notice/i.test(cleaned)) {
+      return null;
+    }
+    return cleaned;
+  };
 
   // 1. Check Schema.org JSON-LD first for high-accuracy NAP (Name, Address, Phone)
   for (const page of pages) {
@@ -130,9 +148,13 @@ export function extractCompanyInfo(pages: CrawledPage[]): CompanyInfoCandidate {
         type === "LocalBusiness" ||
         type === "HomeAndConstructionBusiness" ||
         type === "RealEstateAgent" ||
+        type === "RealEstateAgency" ||
         type === "LodgingBusiness" ||
         type === "Organization"
       ) {
+        if (!foundCompanyName && typeof item.name === "string") {
+          foundCompanyName = pickCleanBrandName(item.name);
+        }
         if (item.telephone) {
           const norm = normalizeUsPhone(String(item.telephone));
           if (norm) {
@@ -190,7 +212,39 @@ export function extractCompanyInfo(pages: CrawledPage[]): CompanyInfoCandidate {
     }
   }
 
+  // 1b. Brand name fallback from og:site_name, header logo alt, or homepage <title>
+  if (!foundCompanyName && pages.length > 0) {
+    const home = pages.find((p) => p.path === "/" || p.path === "") ?? pages[0]!;
+    const $home = cheerio.load(home.html);
+    const ogSiteName = pickCleanBrandName($home('meta[property="og:site_name"]').attr("content"));
+    if (ogSiteName) {
+      foundCompanyName = ogSiteName;
+    } else {
+      const logoAlt = pickCleanBrandName(
+        $home("header img[alt], .logo img[alt], a.navbar-brand img[alt]").first().attr("alt")?.replace(/\s+logo$/i, "")
+      );
+      if (logoAlt) {
+        foundCompanyName = logoAlt;
+      } else if (home.title) {
+        const titleSegs = home.title
+          .split(/\s+[-–—|:]\s+|[|•]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const seg of titleSegs) {
+          const cand = pickCleanBrandName(
+            seg.replace(/\b(home|welcome to|official site|contact us|about us)\b/gi, "").trim()
+          );
+          if (cand && !/\b(homes?\s+for\s+sale|real\s+estate\s+property|featured\s+listings)\b/i.test(cand)) {
+            foundCompanyName = cand;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   return {
+    companyName: foundCompanyName,
     phone: foundPhone,
     street: foundStreet,
     city: foundCity,

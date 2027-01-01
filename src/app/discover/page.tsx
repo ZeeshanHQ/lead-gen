@@ -8,6 +8,7 @@ import { loadLeadRows, type LeadRow } from "@/server/repo/queue";
 import { resolveGate, passesLeadRowGate, isCleanStagingReviewLead, type LeadGate } from "@/server/domain/gate";
 import { POST_APPROVAL } from "@/server/domain/lifecycle";
 import { getSetting } from "@/server/repo/settings";
+import { getAutopilotDashboardSnapshot, type AutopilotDashboardSnapshot } from "@/server/research/autopilot";
 import type { SavedIcpPreset } from "./actions";
 import { LeadProspector } from "./lead-prospector";
 
@@ -100,11 +101,15 @@ export default async function DiscoverPage() {
   };
 
   let initialSavedPresets: SavedIcpPreset[] = [];
+  let initialAutopilot: AutopilotDashboardSnapshot | null = null;
   try {
-    const presetMap =
-      (await getSetting<Record<string, SavedIcpPreset[]>>(db, "saved_icp_presets_by_market")) || {};
+    const [presetMap, apSnap] = await Promise.all([
+      getSetting<Record<string, SavedIcpPreset[]>>(db, "saved_icp_presets_by_market"),
+      isOwnerOrManager ? getAutopilotDashboardSnapshot(db, resolvedMarket.id) : Promise.resolve(null),
+    ]);
     const mKey = (resolvedMarket.key || resolvedMarket.category || "realestate").toLowerCase();
-    initialSavedPresets = Array.isArray(presetMap[mKey]) ? presetMap[mKey] : [];
+    initialSavedPresets = Array.isArray((presetMap || {})[mKey]) ? (presetMap || {})[mKey]! : [];
+    initialAutopilot = apSnap;
   } catch {
     initialSavedPresets = [];
   }
@@ -121,7 +126,9 @@ export default async function DiscoverPage() {
         initialTotalCount={pendingLeads.length}
         initialCrmReadyCount={crmReadyCount}
         initialSavedPresets={initialSavedPresets}
+        initialAutopilot={initialAutopilot}
         canEditRules={activeMember.role === "OWNER" || Boolean(activeMember.permissions?.editRules)}
+        isOwnerOrManager={isOwnerOrManager}
         allMembers={isOwnerOrManager ? allMembers : []}
       />
     </div>

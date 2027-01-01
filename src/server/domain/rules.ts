@@ -681,14 +681,140 @@ export function calculateLeadScore(
       ? yes(f, "residential") || yes(f, "str_vacation_rental") || yes(f, "hvac")
       : yes(f, "residential") || yes(f, "commercial") || yes(f, "str_vacation_rental") || yes(f, "niche_verified");
 
-  const rawDoors = f.doors_managed?.value ? parseInt(f.doors_managed.value, 10) : 0;
+  const rawDoors = f.doors_managed?.value ? parseInt(f.doors_managed.value.replace(/\D/g, ""), 10) : 0;
+  const rawListings = f.active_listings?.value
+    ? parseInt(f.active_listings.value.replace(/\D/g, ""), 10)
+    : rawDoors;
+  const hasLeadCapture = yes(f, "lead_form") || yes(f, "quote_form") || yes(f, "online_booking");
+  const hasPaidAds = yes(f, "bleeding_ads") || yes(f, "google_ads") || yes(f, "meta_ads") || yes(f, "zillow_advertiser");
+
+  if (!isHvacRule) {
+    // Non-HVAC dynamic ICP scoring (discriminates Low <65, Medium 65-79, High 80-100 honestly)
+    const nicheCoreOk =
+      !isOffNicheOrDisqualified &&
+      (yes(f, "niche_verified") || yes(f, "str_vacation_rental") || matchesBusinessType);
+    const minTargetEmp = rule.size.minEmployees ?? 3;
+    const maxTargetEmp = rule.size.maxEmployees ?? 500;
+    const empRange = parseEmployeeRange(f.employees?.value);
+    const verifiedRosterCount = Math.max(
+      empRange ? empRange.max : 0,
+      contacts.filter((c) => Boolean(c.name)).length
+    );
+    const meetsTeamSize =
+      !isOffNicheOrDisqualified &&
+      (verifiedRosterCount >= minTargetEmp && (!empRange || empRange.min <= maxTargetEmp) || yes(f, "multiple_technicians"));
+
+    const minTargetDoors = rule.size.minDoors ?? 5;
+    const hasInventoryOrOffering =
+      !isOffNicheOrDisqualified &&
+      (rawListings >= minTargetDoors ||
+        rawDoors >= minTargetDoors ||
+        yes(f, "str_vacation_rental") ||
+        (yes(f, "residential") && rule.businessType !== "commercial") ||
+        (yes(f, "commercial") && rule.businessType !== "residential"));
+
+    checkSignal("residential_hvac", nicheCoreOk);
+    checkSignal("meaningful_size", meetsTeamSize);
+    checkSignal("bleeding_ad_spend", !isOffNicheOrDisqualified && hasPaidAds);
+    checkSignal("strong_presence", !isOffNicheOrDisqualified && (yes(f, "strong_presence") || yes(f, "established_business")));
+
+    checkSignal("replacement_installation", !isOffNicheOrDisqualified && (rawListings >= 10 || rawDoors >= 10));
+    checkSignal("high_ticket_property", !isOffNicheOrDisqualified && (yes(f, "luxury_high_value") || hasInventoryOrOffering));
+
+    checkSignal("financing", !isOffNicheOrDisqualified && hasLeadCapture);
+    checkSignal("multiple_locations_or_areas", !isOffNicheOrDisqualified && (yes(f, "multiple_locations") || yes(f, "multiple_service_areas")));
+    checkSignal("active_hiring", !isOffNicheOrDisqualified && (yes(f, "hiring") || (Boolean(f.software?.value) && f.software?.value !== "UNKNOWN")));
+
+    const dmVerified =
+      contacts.some((c) => c.verified && isDecisionMaker(c.roleClass)) ||
+      contacts.some((c) => Boolean(c.name && !/team \/ inquiries/i.test(c.name)) && isDecisionMaker(c.roleClass));
+    const ownerVerified =
+      contacts.some((c) => c.verified && isPrimaryDecisionMaker(c.roleClass)) ||
+      contacts.some((c) => Boolean(c.name && !/team \/ inquiries/i.test(c.name)) && isPrimaryDecisionMaker(c.roleClass));
+    checkSignal("decision_maker_identified", !isOffNicheOrDisqualified && dmVerified);
+    checkSignal("owner_or_president", !isOffNicheOrDisqualified && ownerVerified);
+
+    const directOrEmail =
+      yes(f, "direct_mobile_found") ||
+      contacts.some(
+        (c) =>
+          Boolean(c.email && c.email.includes("@")) ||
+          (c.verified && (c.phoneType === "PUBLISHED_DIRECT" || c.phoneType === "PROFESSIONAL_MOBILE"))
+      );
+    checkSignal("professional_direct_contact", !isOffNicheOrDisqualified && directOrEmail);
+    checkSignal("company_phone_verified", !isOffNicheOrDisqualified && hasValidSite);
+
+    // Calibrated point table for dynamic non-HVAC ICPs (sums to 100 across categories)
+    const dynamicPoints: Record<string, number> = {
+      // icp_fit (cap 40)
+      residential_hvac: 16,
+      meaningful_size: 10,
+      bleeding_ad_spend: 8,
+      strong_presence: 6,
+      // service_fit (cap 20)
+      replacement_installation: 12,
+      high_ticket_property: 8,
+      // operational_complexity (cap 15)
+      financing: 7,
+      multiple_locations_or_areas: 4,
+      active_hiring: 4,
+      // decision_maker (cap 15)
+      decision_maker_identified: 9,
+      owner_or_president: 6,
+      // contactability (cap 10)
+      company_phone_verified: 4,
+      professional_direct_contact: 6,
+    };
+
+    const categoryScores: Record<ScoreCategory, { points: number; cap: number }> = {
+      icp_fit: { points: 0, cap: caps.icp_fit },
+      service_fit: { points: 0, cap: caps.service_fit },
+      operational_complexity: { points: 0, cap: caps.operational_complexity },
+      decision_maker: { points: 0, cap: caps.decision_maker },
+      contactability: { points: 0, cap: caps.contactability },
+    };
+
+    for (const sig of present) {
+      const cat = SIGNAL_CATEGORY[sig];
+      categoryScores[cat].points += dynamicPoints[sig] ?? 0;
+    }
+    // Partial team credit (+4) only when unknown & allowed so unknown tiny sites don't hit 95+ automatically
+    if (!meetsTeamSize && !isOffNicheOrDisqualified && rule.size.allowUnknown && nicheCoreOk) {
+      categoryScores.icp_fit.points += 4;
+    }
+
+    let totalScore = 0;
+    for (const cat of SCORE_CATEGORIES) {
+      const capped = Math.min(categoryScores[cat].points, categoryScores[cat].cap);
+      categoryScores[cat].points = capped;
+      totalScore += capped;
+    }
+
+    const evaluatedFacts = Object.values(f).filter((entry) => !!entry && entry.value !== "UNKNOWN");
+    const researchConfidence =
+      evaluatedFacts.length > 0
+        ? Math.round((evaluatedFacts.reduce((sum, e) => sum + (e.confidence || 0.5), 0) / evaluatedFacts.length) * 100)
+        : 0;
+
+    let grade: "A" | "B" | "C" | "D" = "D";
+    if (totalScore >= 80 && dmVerified) grade = "A";
+    else if (totalScore >= 70) grade = "B";
+    else if (totalScore >= 50) grade = "C";
+
+    return {
+      totalScore,
+      icpScore: totalScore,
+      researchConfidence,
+      grade,
+      categoryScores,
+      signalsPresent: present,
+      signalsMissing: missing,
+    };
+  }
 
   checkSignal(
     "residential_hvac",
-    !isOffNicheOrDisqualified &&
-      (isHvacRule
-        ? yes(f, "hvac") && matchesBusinessType
-        : (yes(f, "niche_verified") || yes(f, "str_vacation_rental") || matchesBusinessType))
+    !isOffNicheOrDisqualified && yes(f, "hvac") && matchesBusinessType
   );
   checkSignal(
     "replacement_installation",
