@@ -1634,6 +1634,45 @@ export function LeadProspector({
     pollIntervalRef.current = setInterval(poll, 1500);
   };
 
+  const anyAutopilotRunning = Boolean(
+    autopilotSnap?.config?.targets?.some((t) => t.lastStatus === "RUNNING") ||
+      (autopilotSnap?.activeRunningMarketIds?.length ?? 0) > 0
+  );
+  const autoAttachedRunRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const activeTarget = autopilotSnap?.config?.targets?.find(
+      (t) => t.lastStatus === "RUNNING" && Boolean(t.lastRunId)
+    );
+    if (
+      activeTarget?.lastRunId &&
+      !isRunningDiscovery &&
+      autoAttachedRunRef.current !== activeTarget.lastRunId
+    ) {
+      autoAttachedRunRef.current = activeTarget.lastRunId;
+      attachLiveRunPolling(
+        activeTarget.lastRunId,
+        activeTarget.targetBatchCount || 100,
+        `Auto-Pilot (${activeTarget.memberName || "Caller"})`,
+        true
+      );
+    }
+  }, [autopilotSnap, isRunningDiscovery]);
+
+  useEffect(() => {
+    if (!autopilotSnap?.config?.masterEnabled && !anyAutopilotRunning) return;
+    const intervalMs = anyAutopilotRunning ? 8_000 : 25_000;
+    const id = setInterval(async () => {
+      try {
+        const res = await getAutopilotDashboardAction();
+        if (res.ok && res.snapshot) {
+          setAutopilotSnap(res.snapshot);
+        }
+      } catch {}
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [autopilotSnap?.config?.masterEnabled, anyAutopilotRunning]);
+
   const handleTriggerAutopilotNow = async (memberId: string) => {
     setRunningAutopilotKey(memberId);
     setErrorMsg(null);
