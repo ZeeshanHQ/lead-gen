@@ -57,6 +57,7 @@ import {
   Target,
   Users,
   Clock,
+  Award,
 } from "lucide-react";
 
 interface AppShellProps {
@@ -467,6 +468,12 @@ function AppShellInner({
           perm: "callerWorkbench",
         },
         {
+          href: "/analytics",
+          label: "My Performance",
+          icon: Award,
+          analyticsOnly: true,
+        },
+        {
           href: "/pipeline",
           label: "Pipeline & Funnel",
           icon: TrendingUp,
@@ -519,7 +526,9 @@ function AppShellInner({
       ...group,
       items: group.items.filter((item) => {
         if (item.ownerOnly) return isOwner;
-        if (item.analyticsOnly) return canViewSalesAnalytics(liveMember);
+        if (item.analyticsOnly) {
+          return liveMember?.role === "CALLER" && canViewSalesAnalytics(liveMember);
+        }
         if (item.alwaysVisible) return true;
         if (item.perm === "emailAutomation") {
           // Owner-only by default; other members only when the Owner explicitly grants it
