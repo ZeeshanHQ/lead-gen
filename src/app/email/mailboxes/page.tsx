@@ -1,6 +1,7 @@
 import { Server, CheckCircle2, Circle, AlertTriangle } from "lucide-react";
 import { requireEmailPageContext } from "../_context";
 import { getEmailCommandCenterData } from "@/server/repo/email-automation";
+import { getMillionVerifierCredits } from "@/server/integrations/millionverifier";
 import { Banner, Card, CardHeader, EmptyState, Pill } from "../email-ui";
 
 export const dynamic = "force-dynamic";
@@ -25,12 +26,24 @@ function warmupState(status: unknown): { label: string; cls: string } {
 
 export default async function EmailMailboxesPage() {
   const { db, ctx } = await requireEmailPageContext();
-  const data = await getEmailCommandCenterData(db, ctx.market.id, { remote: true });
+  const [data, mv] = await Promise.all([
+    getEmailCommandCenterData(db, ctx.market.id, { remote: true }),
+    getMillionVerifierCredits(),
+  ]);
   const accounts = data.accounts;
   const warmed = accounts.filter((a) => Number(a.warmup_status) === 1).length;
 
+  const mvLabel = !mv.configured
+    ? "MillionVerifier key not configured (optional bounce shield)"
+    : mv.credits === null
+    ? "MillionVerifier key saved on server"
+    : mv.credits > 0
+    ? `MillionVerifier connected (${mv.credits.toLocaleString()} credits remaining)`
+    : "MillionVerifier connected (0 credits — top up before bulk sends)";
+
   const checklist = [
     { done: data.configured, label: "Instantly API v2 key connected on the server" },
+    { done: mv.configured && (mv.credits ?? 0) > 0, label: mvLabel },
     { done: accounts.length >= 2, label: "At least 2 secondary-domain mailboxes connected" },
     { done: accounts.length > 0 && warmed === accounts.length, label: "Warmup enabled on every mailbox (run ~14 days before sending)" },
     { done: data.campaigns.length > 0, label: `A campaign is mapped to ${data.market?.name || "this niche"}` },
