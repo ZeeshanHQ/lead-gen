@@ -369,7 +369,7 @@ export const OFF_NICHE_VENDOR_LEAD_RE =
   /\b(web\s*(?:design|development|developer|agency|studio)|website\s*(?:design|development)|digital\s*marketing\s*(?:agency|company|firm|services)|seo\s*(?:agency|company|services|experts)|marketing\s*agency|lead\s*generation\s*agency|advertising\s*agency|branding\s*(?:agency|studio)|ppc\s*(?:agency|management)|software\s*(?:development|company|vendor|solutions)|app\s*development\s*company|custom\s*software|it\s*(?:managed\s*services|support\s*company|consulting)|staffing\s*(?:agency|firm|company)|recruiting\s*(?:agency|firm)|logistics\s*(?:company|services|solutions|group|inc|llc|corp|management)?|freight\s*(?:broker|brokerage|forwarding|forwarder|services|company|shipping|transport)|trucking\s*(?:company|services|dispatch)|drayage|3pl\b|third[- ]party\s*logistics|supply\s*chain\s*(?:management|solutions|company)|cargo\s*(?:shipping|transport|services)|warehouse\s*(?:distribution|logistics|fulfillment)|order\s*fulfillment\s*center|courier\s*(?:service|company|delivery)|moving\s*(?:company|services|and\s*storage)|local\s*movers|long\s*distance\s*movers|relocation\s*movers|van\s*lines|auto\s*transport|car\s*shipping|fleet\s*management|real\s*estate\s*school|pre-?license\s*course|exam\s*prep|accounting\s*firm|cpa\s*firm|bookkeeping\s*service)\b/i;
 
 export const OFF_NICHE_DOMAIN_RE =
-  /(?:webdesign|webdev|digitalmarketing|seoagency|marketingagency|mediagroup|designstudio|creativeagency|softwaresolutions|appdev|itservices|logistics|freight|trucking|drayage|supplychain|movers|vanlines|autotransport|courier|warehousing|fulfillment|staffing|realestateschool)/i;
+  /(?:webdesign|webdev|digitalmarketing|seoagency|marketingagency|mediagroup|designstudio|creativeagency|softwaresolutions|appdev|itservices|logistics|freight|trucking|drayage|supplychain|movers|vanlines|autotransport|courier|warehousing|fulfillment|staffing|realestateschool|realestatenews|inman\.com|housingwire|therealdeal|rismedia|bisnow|globest)/i;
 
 const REAL_ESTATE_POSITIVE_ANCHOR_RE =
   /\b(real\s*estate|realtors?|realty|broker|brokerage|property\s*manag|properties|vacation\s*rentals?|short[- ]term\s*rentals?|airbnb|vrbo|co-?host|corporate\s*housing|furnished|apartments?|multifamily|condos?|townhomes?|villas?|cabins?|chalets?|beach\s*houses?|resorts?|hospitality|stays?|lodging|leasing|tenant|landlord|home\s*sales|homes?\s*for\s*sale|residential\s*sales|commercial\s*real\s*estate|cre\b|guesty|hostaway|hospitable|ownerrez|appfolio|buildium|rent\s*manager|propertyware|idx|mls)\b/i;
@@ -378,7 +378,17 @@ const HVAC_POSITIVE_ANCHOR_RE =
   /\b(hvac|air\s*conditioning|heating|cooling|furnace|heat\s*pump|duct|mechanical|plumbing|comfort|ac\s*repair|ac\s*service|refrigeration)\b/i;
 
 const MARKETING_OR_CUSTOM_TARGET_RE =
-  /\b(web\s*design|web\s*dev|marketing|seo|digital|social\s*media|content|youtube|creator|video|podcast|studio|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai|coaching)\b/i;
+  /\b(web\s*design|web\s*dev|marketing|seo|digital|social\s*media|content|youtube|creator|video|podcast|studio|software|saas|it\s*services|advertising|(?:marketing|digital|creative|advertising|ad|seo|social|pr|branding|web|design|media|lead[- ]gen|growth|talent|recruiting|staffing|content)\s+agenc(?:y|ies)|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai|coaching)\b/i;
+
+/** Returns true only when owner targeting is genuinely marketing/tech/B2B services rather than real estate or trade agencies. */
+export function isMarketingOrTechTarget(
+  keywords?: readonly string[] | null,
+  subNiche?: string | null
+): boolean {
+  const joined = `${(keywords || []).join(" ")} ${subNiche || ""}`.toLowerCase();
+  if ((subNiche || "").toLowerCase() === "product_marketing") return true;
+  return MARKETING_OR_CUSTOM_TARGET_RE.test(joined);
+}
 
 export function evaluateGate(gateIn: Partial<LeadGate> | null | undefined, input: GateInput): GateResult {
   const gate = resolveGate(gateIn);
@@ -386,10 +396,9 @@ export function evaluateGate(gateIn: Partial<LeadGate> | null | undefined, input
   const extraReasons: string[] = [];
   const f = normalizeFactRecord(input.facts);
 
-  const joinedTarget = `${(input.targetKeywords || []).join(" ")} ${input.subNiche || ""}`.toLowerCase();
   const skipOffNicheVendorBlock =
     Boolean(input.allowMarketingAndTechVendors) ||
-    MARKETING_OR_CUSTOM_TARGET_RE.test(joinedTarget);
+    isMarketingOrTechTarget(input.targetKeywords, input.subNiche);
 
   // Hard anti-dump checks — check website domain and company IDENTITY text only, never footer agency credits
   if (
@@ -578,7 +587,7 @@ export function passesLeadRowGate(
   const targetKeywords = ruleConfig?.discovery?.keywords || [];
   const subNicheVal = (ruleConfig as any)?.discovery?.subNiche || "";
   const joinedKwAndSub = `${targetKeywords.join(" ")} ${subNicheVal}`.toLowerCase();
-  const userWantsMarketingOrTech = MARKETING_OR_CUSTOM_TARGET_RE.test(joinedKwAndSub);
+  const userWantsMarketingOrTech = isMarketingOrTechTarget(targetKeywords, subNicheVal);
 
   // Hard anti-dump checks (only apply off_niche_vendor / casual_host_only for traditional trade niches)
   if (

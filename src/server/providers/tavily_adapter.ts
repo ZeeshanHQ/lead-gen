@@ -148,6 +148,21 @@ export const EXCLUDED_AGGREGATOR_DOMAINS = [
   "behance.net",
   "upwork.com",
   "fiverr.com",
+  "realestatenews.com",
+  "inman.com",
+  "housingwire.com",
+  "therealdeal.com",
+  "rismedia.com",
+  "nar.realtor",
+  "realtor.org",
+  "trec.texas.gov",
+  "texasrealestate.com",
+  "bisnow.com",
+  "globest.com",
+  "crexi.com",
+  "movoto.com",
+  "har.com",
+  "realtor.ca",
 ];
 
 export const STATE_NAMES: Record<string, string> = {
@@ -257,7 +272,8 @@ export class TavilyAdapter implements DiscoveryAdapter {
 
     const offset = Math.abs(query.queryOffset ?? 0) % plan.length;
     const batchSize = 3; // Gentle concurrency (3 at a time + inter-batch breathing room) avoids Tavily 429 burst limits
-    const maxBatches = Math.min(Math.max(Math.ceil((query.limit || 25) / 6), 5), 14);
+    const batchCap = seenDomains.size > 500 ? 22 : 14;
+    const maxBatches = Math.min(Math.max(Math.ceil((query.limit || 25) / 6), 5), batchCap);
     let fatalError: SearchProviderError | null = null;
     let consecutiveRateLimits = 0;
 

@@ -10,6 +10,7 @@ import {
 } from "../db/schema";
 import { defaultHvacRuleConfig, type RuleConfig } from "../domain/rules";
 import { createCandidate, createCandidatesBatch } from "../repo/companies";
+import { getDefaultRule } from "../repo/rules";
 import { audit } from "../repo/audit";
 import { executeDiscovery } from "../providers/registry";
 import type { DiscoveredCandidate } from "../providers/types";
@@ -76,19 +77,11 @@ export async function createResearchRun(
       marketId = row.marketId;
     }
   } else if (marketId) {
-    const [def] = await db
-      .select()
-      .from(researchRules)
-      .where(and(eq(researchRules.marketId, marketId), eq(researchRules.isDefault, true)))
-      .limit(1);
+    const def = await getDefaultRule(db, marketId).catch(() => null);
     ruleId = def?.id ?? null;
     ruleConfig = (def?.config as RuleConfig) || defaultHvacRuleConfig();
   } else {
-    const [def] = await db
-      .select()
-      .from(researchRules)
-      .where(eq(researchRules.isDefault, true))
-      .limit(1);
+    const def = await getDefaultRule(db).catch(() => null);
     ruleId = def?.id ?? null;
     marketId = def?.marketId ?? null;
     ruleConfig = (def?.config as RuleConfig) || defaultHvacRuleConfig();
@@ -339,10 +332,7 @@ export async function prepareRunCandidates(
       : Math.min(Math.max(Math.ceil(maxCandidates * 3), 30), 180);
 
     const [existingDomainRows, priorRunRows] = await Promise.all([
-      db
-        .select({ domain: companies.domain })
-        .from(companies)
-        .where(run.marketId ? eq(companies.marketId, run.marketId) : undefined),
+      db.select({ domain: companies.domain }).from(companies),
       db
         .select({ id: researchRuns.id })
         .from(researchRuns)
@@ -595,7 +585,7 @@ export async function executeQueuedBatch(
     }
 
     // Try dynamic replenishment if approved < target and mode is search discovery
-    const maxReplenishRounds = Math.min(Math.max(Math.ceil(maxCandidates / 10) + 3, 4), 12);
+    const maxReplenishRounds = Math.min(Math.max(Math.ceil(maxCandidates / 10) + 3, 4), 16);
     const currentReplenish = Number((run.counters as any)?.replenishRound || 0);
     const isCurrentlyReplenishing =
       Boolean((run.counters as any)?.isReplenishing) &&
@@ -652,10 +642,7 @@ export async function executeQueuedBatch(
           if (r?.config) ruleConfig = r.config as RuleConfig;
         }
 
-        const freshDomainRows = await db
-          .select({ domain: companies.domain })
-          .from(companies)
-          .where(run.marketId ? eq(companies.marketId, run.marketId) : undefined);
+        const freshDomainRows = await db.select({ domain: companies.domain }).from(companies);
         const freshExcludes = freshDomainRows.map((r) => r.domain?.toLowerCase()).filter(Boolean) as string[];
 
         replenishDiscovered = await executeDiscovery(

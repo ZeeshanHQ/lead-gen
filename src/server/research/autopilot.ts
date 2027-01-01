@@ -14,6 +14,7 @@ import { approveCompaniesBatch } from "../repo/approvals";
 import { audit } from "../repo/audit";
 import { createNotification } from "../repo/notifications";
 import { loadLeadRows } from "../repo/queue";
+import { getDefaultRule } from "../repo/rules";
 import { getSetting, setSetting } from "../repo/settings";
 import { listTeamMembers } from "../repo/team";
 import { createResearchRun, executeRun } from "./runner";
@@ -321,12 +322,8 @@ export async function runAutopilotTick(
       }
     }
 
-    // Load active ICP rule for this market
-    const [defaultRule] = await db
-      .select()
-      .from(researchRules)
-      .where(and(eq(researchRules.marketId, resolvedMarketId), eq(researchRules.isDefault, true)))
-      .limit(1);
+    // Load newest active ICP rule for this market (orders by updatedAt desc)
+    const defaultRule = await getDefaultRule(db, resolvedMarketId).catch(() => null);
     const baseRule = (defaultRule?.config as RuleConfig | undefined) ?? undefined;
     const effectiveMinScore = Math.max(baseRule?.scoring?.minScore ?? 60, target.minIcpScore);
     const effectiveRule: RuleConfig | undefined = baseRule

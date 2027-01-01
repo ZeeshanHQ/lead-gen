@@ -5,6 +5,7 @@
  *
  * Everything here is niche-agnostic: the owner's keywords drive the queries.
  */
+import { isMarketingOrTechTarget } from "@/server/domain/gate";
 import { normalizeUsPhone, normalizeWebsite } from "@/server/domain/normalize";
 import type { DiscoveredCandidate } from "./types";
 import { EXCLUDED_AGGREGATOR_DOMAINS, STATE_NAMES } from "./tavily_adapter";
@@ -17,25 +18,50 @@ export interface PlannedQuery {
 }
 
 const STATE_CITIES: Record<string, string[]> = {
-  TX: ["Dallas", "Houston", "Austin", "San Antonio", "Fort Worth", "Plano", "El Paso", "Arlington"],
-  FL: ["Tampa", "Orlando", "Miami", "Jacksonville", "Fort Lauderdale", "St. Petersburg", "Naples"],
-  GA: ["Atlanta", "Marietta", "Savannah", "Alpharetta", "Augusta", "Roswell"],
-  NC: ["Charlotte", "Raleigh", "Durham", "Greensboro", "Wilmington", "Cary"],
-  OH: ["Columbus", "Cincinnati", "Cleveland", "Dayton", "Toledo", "Akron"],
-  AZ: ["Phoenix", "Tucson", "Mesa", "Scottsdale", "Chandler", "Gilbert"],
-  CA: ["Los Angeles", "San Diego", "San Jose", "Sacramento", "Irvine", "Fresno"],
-  IL: ["Chicago", "Naperville", "Aurora", "Rockford", "Peoria"],
-  CO: ["Denver", "Colorado Springs", "Aurora", "Fort Collins", "Boulder"],
-  PA: ["Philadelphia", "Pittsburgh", "Allentown", "Harrisburg", "Erie"],
-  TN: ["Nashville", "Memphis", "Knoxville", "Chattanooga", "Franklin"],
-  VA: ["Virginia Beach", "Richmond", "Norfolk", "Arlington", "Chesapeake"],
-  NY: ["New York", "Buffalo", "Rochester", "Albany", "Syracuse"],
-  WA: ["Seattle", "Tacoma", "Spokane", "Bellevue", "Vancouver"],
-  NJ: ["Newark", "Jersey City", "Paterson", "Edison", "Trenton"],
-  MI: ["Detroit", "Grand Rapids", "Ann Arbor", "Lansing", "Troy"],
-  NV: ["Las Vegas", "Henderson", "Reno", "North Las Vegas"],
-  UT: ["Salt Lake City", "Provo", "Ogden", "St. George", "Park City", "Moab"],
-  SC: ["Charleston", "Columbia", "Greenville", "Myrtle Beach", "Hilton Head Island"],
+  TX: [
+    "Dallas", "Houston", "Austin", "San Antonio", "Fort Worth", "Plano", "El Paso", "Arlington",
+    "Frisco", "McKinney", "Katy", "Sugar Land", "The Woodlands", "Round Rock", "Irving", "Garland",
+    "Denton", "Lubbock", "Amarillo", "Corpus Christi", "Waco", "Tyler", "College Station", "New Braunfels",
+    "Boerne", "Southlake", "Grapevine", "Keller", "Allen", "Richardson", "Carrollton", "League City",
+    "Pearland", "Midland", "Abilene", "Killeen",
+  ],
+  FL: [
+    "Tampa", "Orlando", "Miami", "Jacksonville", "Fort Lauderdale", "St. Petersburg", "Naples",
+    "Sarasota", "West Palm Beach", "Boca Raton", "Coral Gables", "Fort Myers", "Clearwater",
+    "Gainesville", "Tallahassee", "Lakeland", "Bradenton", "Winter Park",
+  ],
+  GA: [
+    "Atlanta", "Marietta", "Savannah", "Alpharetta", "Augusta", "Roswell",
+    "Sandy Springs", "Johns Creek", "Kennesaw", "Columbus", "Macon", "Athens", "Peachtree City", "Decatur",
+  ],
+  NC: [
+    "Charlotte", "Raleigh", "Durham", "Greensboro", "Wilmington", "Cary",
+    "Chapel Hill", "Winston-Salem", "Asheville", "Apex", "Huntersville", "Mooresville", "Fayetteville",
+  ],
+  OH: [
+    "Columbus", "Cincinnati", "Cleveland", "Dayton", "Toledo", "Akron",
+    "Dublin", "Westerville", "Mason", "Westlake", "Hudson", "Canton",
+  ],
+  AZ: [
+    "Phoenix", "Tucson", "Mesa", "Scottsdale", "Chandler", "Gilbert",
+    "Tempe", "Glendale", "Peoria", "Surprise", "Flagstaff", "Goodyear",
+  ],
+  CA: [
+    "Los Angeles", "San Diego", "San Jose", "Sacramento", "Irvine", "Fresno",
+    "San Francisco", "Pasadena", "Newport Beach", "Santa Monica", "Walnut Creek", "Bakersfield", "Riverside", "Roseville",
+  ],
+  IL: ["Chicago", "Naperville", "Aurora", "Rockford", "Peoria", "Evanston", "Oak Brook", "Schaumburg", "Joliet", "Wheaton"],
+  CO: ["Denver", "Colorado Springs", "Aurora", "Fort Collins", "Boulder", "Littleton", "Lakewood", "Arvada", "Castle Rock", "Loveland"],
+  PA: ["Philadelphia", "Pittsburgh", "Allentown", "Harrisburg", "Erie", "Wayne", "Lancaster", "King of Prussia", "West Chester", "Doylestown"],
+  TN: ["Nashville", "Memphis", "Knoxville", "Chattanooga", "Franklin", "Brentwood", "Murfreesboro", "Clarksville", "Hendersonville", "Germantown"],
+  VA: ["Virginia Beach", "Richmond", "Norfolk", "Arlington", "Chesapeake", "Alexandria", "McLean", "Reston", "Fairfax", "Charlottesville"],
+  NY: ["New York", "Buffalo", "Rochester", "Albany", "Syracuse", "White Plains", "Brooklyn", "Garden City", "Saratoga Springs", "Ithaca"],
+  WA: ["Seattle", "Tacoma", "Spokane", "Bellevue", "Vancouver", "Kirkland", "Redmond", "Bothell", "Olympia", "Bellingham"],
+  NJ: ["Newark", "Jersey City", "Paterson", "Edison", "Trenton", "Hoboken", "Morristown", "Princeton", "Cherry Hill", "Red Bank"],
+  MI: ["Detroit", "Grand Rapids", "Ann Arbor", "Lansing", "Troy", "Birmingham", "Royal Oak", "Kalamazoo", "Traverse City", "Novi"],
+  NV: ["Las Vegas", "Henderson", "Reno", "North Las Vegas", "Summerlin", "Sparks", "Carson City"],
+  UT: ["Salt Lake City", "Provo", "Ogden", "St. George", "Park City", "Moab", "Lehi", "Sandy", "Draper", "Bountiful"],
+  SC: ["Charleston", "Columbia", "Greenville", "Myrtle Beach", "Hilton Head Island", "Mount Pleasant", "Spartanburg", "Bluffton", "Rock Hill"],
 };
 
 const STR_RESORT_CITIES: Record<string, string[]> = {
@@ -200,7 +226,7 @@ export function buildQueryPlan(input: {
     const baseCities = STATE_CITIES[st] ?? [];
     const stateCities = wantsResortTowns
       ? Array.from(new Set([...baseCities, ...(STR_RESORT_CITIES[st] ?? [])]))
-      : baseCities.slice(0, 6);
+      : baseCities.slice(0, 36);
     for (const city of stateCities) {
       const key = `${city.toLowerCase()}|${st}`;
       if (!seenPlace.has(key)) {
@@ -424,16 +450,16 @@ export function isOffNicheSearchResult(input: {
       return true;
     }
   }
-  const userWantsMarketingOrTech =
-    /\b(web\s*design|web\s*dev|marketing|seo|digital|social\s*media|content|youtube|creator|video|podcast|studio|software|saas|it\s*services|advertising|agency|agencies|ai\b|automation|logistics|freight|trucking|moving|staffing|recruiting|accounting|cpa|consulting|ecommerce|e-commerce|shopify|dealer|dealership|reseller|marketplace|product_marketing|voice\s*ai|coaching)\b/i.test(
-      `${kwLower} ${subLower}`
-    );
+  const userWantsMarketingOrTech = isMarketingOrTechTarget(
+    input.targetKeyword ? [input.targetKeyword] : [],
+    input.subNiche
+  );
 
   if (!userWantsMarketingOrTech) {
     // Check vendor domains and vendor IDENTITY headlines/hero copy only (never footer "website design by" credits)
     const identityWindow = `${titleLower} ${domainLower} ${contentLower.slice(0, 650)}`;
     if (
-      /webdesign|webdev|digitalmarketing|seoagency|marketingagency|mediagroup|designstudio|creativeagency|softwaresolutions|appdev|itservices|realtorwebsites|realestateschool|logistics|freight|trucking|drayage|supplychain|movers|vanlines|autotransport|courier|warehousing|fulfillment|staffing|datasetlabs/i.test(
+      /webdesign|webdev|digitalmarketing|seoagency|marketingagency|mediagroup|designstudio|creativeagency|softwaresolutions|appdev|itservices|realtorwebsites|realestateschool|realestatenews|inman\.com|housingwire|therealdeal|rismedia|bisnow|globest|texasrealestate|trec\.texas|logistics|freight|trucking|drayage|supplychain|movers|vanlines|autotransport|courier|warehousing|fulfillment|staffing|datasetlabs/i.test(
         domainLower
       ) ||
       (/\.(?:ai|io)$/.test(domainLower) && /\b(ai\s*platform|analytics\s*platform|data\s*platform|saas|api\s*documentation|machine\s*learning)\b/i.test(identityWindow))

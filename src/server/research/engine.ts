@@ -81,7 +81,11 @@ export function buildColdCallerBattlecard(params: {
   const hasReplacement = f.replacement?.value === "YES" || f.installation?.value === "YES";
   const hasFinancing = f.financing?.value === "YES";
   const isHiring = f.hiring?.value === "YES";
-  const software = f.software?.value && f.software.value !== "UNKNOWN" ? f.software.value : null;
+  const rawSoftware = f.software?.value?.trim();
+  const software =
+    rawSoftware && !["unknown", "other", "none", "n/a"].includes(rawSoftware.toLowerCase())
+      ? rawSoftware
+      : null;
   const brandSnippet = f.strong_presence?.value === "YES" ? "Premier Verified Presence" : null;
   const isBleeding = f.bleeding_ads?.value === "YES" || f.google_ads?.value === "YES" || f.meta_ads?.value === "YES" || f.zillow_advertiser?.value === "YES";
   const doorsManaged = f.doors_managed?.value;
