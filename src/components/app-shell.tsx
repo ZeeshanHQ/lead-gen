@@ -53,6 +53,10 @@ import {
   Inbox,
   BarChart3,
   Server,
+  Layers,
+  Target,
+  Users,
+  Clock,
 } from "lucide-react";
 
 interface AppShellProps {
@@ -467,6 +471,13 @@ function AppShellInner({
           label: "Pipeline & Funnel",
           icon: TrendingUp,
           perm: "manageTeamAndSettings",
+          children: [
+            { href: "/pipeline", label: "Deals Kanban", icon: Layers, exact: true },
+            { href: "/pipeline/funnel", label: "Funnel Overview", icon: Target },
+            { href: "/pipeline/callers", label: "Caller Leaderboard", icon: Users },
+            { href: "/pipeline/timing", label: "Timing & Velocity", icon: Clock },
+            { href: "/pipeline/sources", label: "Sources & ROI", icon: BarChart3 },
+          ],
         },
         {
           href: "/email",

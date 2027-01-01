@@ -3,5 +3,5 @@ import { redirect } from "next/navigation";
 export const dynamic = "force-dynamic";
 
 export default function AnalyticsPage() {
-  redirect("/pipeline?tab=analytics");
+  redirect("/pipeline/funnel");
 }

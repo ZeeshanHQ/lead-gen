@@ -69,6 +69,7 @@ interface PipelineClientProps {
   marketName?: string;
   tenantName?: string;
   initialTab?: "PIPELINE" | "ANALYTICS";
+  hideTopSwitch?: boolean;
 }
 
 const STAGES: {
@@ -145,6 +146,7 @@ export function PipelineClient({
   marketName = "All Niches",
   tenantName = "Astraventa",
   initialTab = "PIPELINE",
+  hideTopSwitch = false,
 }: PipelineClientProps) {
   const router = useRouter();
   const [viewMode, setViewMode] = useState<"PIPELINE" | "ANALYTICS">(initialTab);
@@ -334,82 +336,102 @@ export function PipelineClient({
   return (
     <div className="space-y-6">
       {/* Top Unified Header & View Switcher */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
-            <span className="text-cyan-400 font-semibold uppercase tracking-wider">
-              {tenantName}
-            </span>
-            <span>/</span>
-            <span className="text-slate-200">Unified Sales Hub</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-black text-white tracking-tight flex items-center gap-2.5">
-              <Briefcase className="w-6 h-6 text-cyan-400" />
-              Pipeline & Sales Funnel
-            </h1>
-            <span className="text-xs font-mono bg-cyan-950/60 text-cyan-300 border border-cyan-700/60 px-2.5 py-0.5 rounded-full font-bold">
-              {metrics.activeCount} Active Deals
-            </span>
-          </div>
-        </div>
-
-        {/* View Mode Switcher + Refresh + Quick Search */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex rounded-xl p-1 bg-slate-900 border border-slate-800">
-            <button
-              type="button"
-              onClick={() => setViewMode("PIPELINE")}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                viewMode === "PIPELINE"
-                  ? "bg-cyan-500 text-black shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Deal Pipeline (Kanban)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("ANALYTICS")}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                viewMode === "ANALYTICS"
-                  ? "bg-cyan-500 text-black shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>Funnel Analytics</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleManualRefresh}
-            disabled={isRefreshing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer disabled:opacity-50"
-            title="Refresh live data from database"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : "text-slate-400"}`}
-            />
-            <span>{isRefreshing ? "Refreshing..." : "Refresh Live Data"}</span>
-          </button>
-
-          {viewMode === "PIPELINE" && (
-            <div className="relative w-56">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search deals..."
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
-              />
+      {!hideTopSwitch ? (
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+          <div>
+            <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
+              <span className="text-cyan-400 font-semibold uppercase tracking-wider">
+                {tenantName}
+              </span>
+              <span>/</span>
+              <span className="text-slate-200">Unified Sales Hub</span>
             </div>
-          )}
+            <div className="flex items-center gap-3">
+              <h1 className="text-2xl font-black text-white tracking-tight flex items-center gap-2.5">
+                <Briefcase className="w-6 h-6 text-cyan-400" />
+                Pipeline & Sales Funnel
+              </h1>
+              <span className="text-xs font-mono bg-cyan-950/60 text-cyan-300 border border-cyan-700/60 px-2.5 py-0.5 rounded-full font-bold">
+                {metrics.activeCount} Active Deals
+              </span>
+            </div>
+          </div>
+
+          {/* View Mode Switcher + Refresh + Quick Search */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-xl p-1 bg-slate-900 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setViewMode("PIPELINE")}
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  viewMode === "PIPELINE"
+                    ? "bg-cyan-500 text-black shadow-sm"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Deal Pipeline (Kanban)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("ANALYTICS")}
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  viewMode === "ANALYTICS"
+                    ? "bg-cyan-500 text-black shadow-sm"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Funnel Analytics</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={isRefreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer disabled:opacity-50"
+              title="Refresh live data from database"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : "text-slate-400"}`}
+              />
+              <span>{isRefreshing ? "Refreshing..." : "Refresh Live Data"}</span>
+            </button>
+
+            {viewMode === "PIPELINE" && (
+              <div className="relative w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search deals..."
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-zinc-400">
+            <span className="font-semibold text-white">{metrics.activeCount} active deals</span>
+            <span>·</span>
+            <span>Click deal value to update revenue ($)</span>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search deals..."
+              className="w-full bg-[#0c0c0e] border border-[#27272a] rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/60"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Real-Time Live KPI Strip (Always visible across both views) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -497,7 +519,9 @@ export function PipelineClient({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 min-h-[580px] w-full">
           {STAGES.map((stage) => {
             const stageDeals = filteredDeals.filter(
-              (d) => (d.dealStage || "MEETING_BOOKED") === stage.key
+              (d) =>
+                (d.dealStage && d.dealStage !== "NONE" ? d.dealStage : "MEETING_BOOKED") ===
+                stage.key
             );
             const stageValue = stageDeals.reduce(
               (acc, cur) => acc + (cur.dealValueUsd || 0),

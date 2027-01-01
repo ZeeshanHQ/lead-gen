@@ -80,6 +80,7 @@ interface SalesFunnelClientProps {
   isOwner: boolean;
   activeMemberId?: string;
   activeMemberName?: string;
+  forcedTab?: SimpleTab;
 }
 
 type SimpleTab = "OVERVIEW" | "TEAM" | "TIMING";
@@ -140,6 +141,7 @@ export function SalesFunnelClient({
   isOwner,
   activeMemberId,
   activeMemberName,
+  forcedTab,
 }: SalesFunnelClientProps) {
   const router = useRouter();
   const isDefaultEmail =
@@ -152,7 +154,8 @@ export function SalesFunnelClient({
     isOwner ? "ALL" : activeMemberId || "ALL"
   );
   const [timeframe, setTimeframe] = useState<Timeframe>("ALL");
-  const [activeTab, setActiveTab] = useState<SimpleTab>("OVERVIEW");
+  const [activeTab, setActiveTab] = useState<SimpleTab>(forcedTab || "OVERVIEW");
+  const effectiveTab: SimpleTab = forcedTab || activeTab;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [hourlyTzMode, setHourlyTzMode] = useState<"PROSPECT" | "CALLER">("PROSPECT");
 
@@ -394,7 +397,7 @@ export function SalesFunnelClient({
             <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#09090c] border border-zinc-800 p-1">
               {(
                 [
-                  { id: "ALL", label: "All Time" },
+                  { id: "ALL", label: "Lifetime" },
                   { id: "TODAY", label: "Today" },
                   { id: "YESTERDAY", label: "Yesterday" },
                   { id: "LAST_7_DAYS", label: "7d" },
@@ -418,48 +421,50 @@ export function SalesFunnelClient({
           </div>
         </div>
 
-        {/* SIMPLE 3-TAB BAR */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-800/80">
-          {[
-            { id: "OVERVIEW" as const, label: "Overview & Funnel", icon: Target },
-            {
-              id: "TEAM" as const,
-              label:
-                channelMode === "EMAIL"
-                  ? "Email Team Leaderboard"
-                  : "Caller Performance Leaderboard",
-              icon: Users,
-            },
-            {
-              id: "TIMING" as const,
-              label:
-                channelMode === "EMAIL"
-                  ? "Daily Email Velocity"
-                  : "Calling Windows & Daily Trend",
-              icon: Clock,
-            },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  active
-                    ? channelMode === "EMAIL"
-                      ? "bg-violet-500/20 text-violet-200 border border-violet-500/40"
-                      : "bg-zinc-800 text-white border border-zinc-700"
-                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {/* SIMPLE 3-TAB BAR (hidden when routed directly via dedicated /pipeline/* sub-pages) */}
+        {!forcedTab && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-800/80">
+            {[
+              { id: "OVERVIEW" as const, label: "Overview & Funnel", icon: Target },
+              {
+                id: "TEAM" as const,
+                label:
+                  channelMode === "EMAIL"
+                    ? "Email Team Leaderboard"
+                    : "Caller Performance Leaderboard",
+                icon: Users,
+              },
+              {
+                id: "TIMING" as const,
+                label:
+                  channelMode === "EMAIL"
+                    ? "Daily Email Velocity"
+                    : "Calling Windows & Daily Trend",
+                icon: Clock,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = effectiveTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    active
+                      ? channelMode === "EMAIL"
+                        ? "bg-violet-500/20 text-violet-200 border border-violet-500/40"
+                        : "bg-zinc-800 text-white border border-zinc-700"
+                      : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* =================================================================== */}
@@ -589,7 +594,7 @@ export function SalesFunnelClient({
             </Link>
           </div>
 
-          {activeTab === "OVERVIEW" && (
+          {effectiveTab === "OVERVIEW" && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 {/* LEFT: 5-STEP CONVERSION FUNNEL */}
@@ -805,7 +810,7 @@ export function SalesFunnelClient({
             </div>
           )}
 
-          {activeTab === "TEAM" && (
+          {effectiveTab === "TEAM" && (
             <div className="rounded-2xl border border-zinc-800/80 bg-[#101014] overflow-hidden">
               <div className="p-4 border-b border-zinc-800">
                 <h2 className="text-sm font-bold text-white">
@@ -864,7 +869,7 @@ export function SalesFunnelClient({
             </div>
           )}
 
-          {activeTab === "TIMING" && (
+          {effectiveTab === "TIMING" && (
             <div className="space-y-4">
               {/* LIVE CLOCKS */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -1091,7 +1096,7 @@ export function SalesFunnelClient({
             </div>
           </div>
 
-          {activeTab === "OVERVIEW" && (
+          {effectiveTab === "OVERVIEW" && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 <div className="lg:col-span-7 rounded-2xl border border-zinc-800/80 bg-[#101014] p-5 space-y-4">
@@ -1225,7 +1230,7 @@ export function SalesFunnelClient({
             </div>
           )}
 
-          {activeTab === "TEAM" && (
+          {effectiveTab === "TEAM" && (
             <div className="rounded-2xl border border-zinc-800/80 bg-[#101014] overflow-hidden">
               <div className="p-4 border-b border-zinc-800">
                 <h2 className="text-sm font-bold text-white">
@@ -1290,7 +1295,7 @@ export function SalesFunnelClient({
             </div>
           )}
 
-          {activeTab === "TIMING" && (
+          {effectiveTab === "TIMING" && (
             <div className="rounded-2xl border border-zinc-800/80 bg-[#101014] p-5 space-y-3">
               <h2 className="text-sm font-bold text-white">
                 14-Day Daily Email Outreach Velocity
