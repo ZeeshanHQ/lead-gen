@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { systemSettings } from "../db/schema";
+import { companies, systemSettings } from "../db/schema";
 import {
   type TeamMember,
   type TeamRole,
@@ -388,7 +388,8 @@ export async function regenerateInviteToken(
 export async function removeTeamMember(
   db: Db,
   memberId: string,
-  actor = "local-user"
+  actor = "local-user",
+  opts: { unassignLeads?: boolean } = {}
 ): Promise<void> {
   const allMembers = await listTeamMembers(db);
   const target = allMembers.find((m) => m.id === memberId);
@@ -404,6 +405,35 @@ export async function removeTeamMember(
   const nextList = allMembers.filter((m) => m.id !== memberId);
   await writeSettingRaw(db, "team_members_registry", nextList);
 
+  // Permanently revoke login credentials for this member so they can never log in or reuse old sessions
+  const credsRaw = await readSettingRaw<Record<string, any>>(db, "auth_credentials", {});
+  if (credsRaw && typeof credsRaw === "object") {
+    const nextCreds = { ...credsRaw };
+    let changed = false;
+    if (memberId in nextCreds) {
+      delete nextCreds[memberId];
+      changed = true;
+    }
+    const targetEmailLower = (target.email || "").trim().toLowerCase();
+    for (const [k, v] of Object.entries(nextCreds)) {
+      if (v && typeof v === "object" && typeof v.email === "string" && v.email.trim().toLowerCase() === targetEmailLower) {
+        delete nextCreds[k];
+        changed = true;
+      }
+    }
+    if (changed) {
+      await writeSettingRaw(db, "auth_credentials", nextCreds);
+    }
+  }
+
+  // Optionally return any leads assigned to this removed member back to Unassigned Pool
+  if (opts.unassignLeads !== false) {
+    await db
+      .update(companies)
+      .set({ assignedMemberId: null, assignedMemberName: null, updatedAt: new Date() })
+      .where(eq(companies.assignedMemberId, memberId));
+  }
+
   const savedActiveId = await readSettingRaw<string>(db, "active_member_id", "member_owner");
   if (savedActiveId === memberId) {
     const fallback = nextList[0] ?? DEFAULT_TEAM_MEMBERS[0]!;
@@ -417,6 +447,7 @@ export async function removeTeamMember(
     entityType: "team_member",
     entityId: memberId,
     oldValue: { name: target.name, email: target.email, role: target.role },
+    newValue: { credentialsRevoked: true, unassignedLeads: opts.unassignLeads !== false },
   });
 }
 

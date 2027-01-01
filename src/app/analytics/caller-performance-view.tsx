@@ -113,6 +113,24 @@ export function CallerPerformanceView({
   const funnelMax = Math.max(...activeStats.stages.map((s) => s.count), 1);
   const dailyMax = Math.max(...activeStats.daily.map((d) => d.dials), 1);
 
+  const bestCallerPktWindow = useMemo(() => {
+    const hours = activeStats.timing.callerHours || [];
+    let best: { startHour: number; endHour: number; dials: number; rate: number } | null = null;
+    for (let h = 0; h < 23; h++) {
+      const a = hours[h];
+      const b = hours[h + 1];
+      if (!a || !b) continue;
+      const dials = a.dials + b.dials;
+      if (dials < 8) continue;
+      const human = a.human + b.human;
+      const rate = Math.round((human / dials) * 100);
+      if (!best || rate > best.rate || (rate === best.rate && dials > best.dials)) {
+        best = { startHour: h, endHour: (h + 2) % 24, dials, rate };
+      }
+    }
+    return best;
+  }, [activeStats.timing.callerHours]);
+
   const handleRefresh = () => {
     setRefreshing(true);
     router.refresh();
@@ -378,16 +396,23 @@ export function CallerPerformanceView({
       {/* Bottom Row: Timezones + 14-Day Velocity */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="rounded-xl border border-[#1f1f23] bg-[#0c0c0e] p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <Clock className="h-4 w-4 text-sky-400" />
               <span>Best Calling Windows &amp; US Timezones</span>
             </div>
-            {activeStats.timing.golden && (
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Best: {formatHour12(activeStats.timing.golden.startHour)}–{formatHour12(activeStats.timing.golden.endHour)} ({activeStats.timing.golden.rate}% pick)
-              </span>
-            )}
+            <div className="flex flex-wrap gap-1.5">
+              {activeStats.timing.golden && (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  US Local Best: {formatHour12(activeStats.timing.golden.startHour)}–{formatHour12(activeStats.timing.golden.endHour)} ({activeStats.timing.golden.rate}% pick)
+                </span>
+              )}
+              {bestCallerPktWindow && (
+                <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">
+                  Your PKT Best: {formatHour12(bestCallerPktWindow.startHour)}–{formatHour12(bestCallerPktWindow.endHour)} ({bestCallerPktWindow.rate}% pick)
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">

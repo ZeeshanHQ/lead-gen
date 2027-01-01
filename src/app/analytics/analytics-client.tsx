@@ -164,17 +164,11 @@ export function SalesFunnelClient({
   }, [isDefaultEmail]);
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 10000);
-    const refreshTimer = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        router.refresh();
-      }
-    }, 20000);
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
     return () => {
       clearInterval(timer);
-      clearInterval(refreshTimer);
     };
-  }, [router]);
+  }, []);
 
   const canSwitchChannels = isOwner && Boolean(callingBundle) && Boolean(emailBundle);
 

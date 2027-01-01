@@ -141,6 +141,10 @@ function AppShellInner({
     const syncMemberAccess = async () => {
       try {
         const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
         if (!res.ok) return;
         const data = await res.json();
         if (!active || !data.ok || !data.activeMember) return;

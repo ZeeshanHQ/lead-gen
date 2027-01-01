@@ -27,6 +27,8 @@ import {
   Moon,
   Calendar,
   Copy,
+  AlertTriangle,
+  Trash2,
 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import {
@@ -132,6 +134,9 @@ export function SettingsForm({
   const [editName, setEditName] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editTitle, setEditTitle] = useState("");
+  // Remove confirmation modal state
+  const [memberToRemove, setMemberToRemove] = useState<TeamMember | null>(null);
+  const [unassignOnRemove, setUnassignOnRemove] = useState(true);
   const [editRole, setEditRole] = useState<TeamRole>("REVIEWER");
   const [editStatus, setEditStatus] = useState<MemberStatus>("ACTIVE");
   const [editNicheScope, setEditNicheScope] = useState<"ALL" | "SELECTED">("ALL");
@@ -402,15 +407,24 @@ export function SettingsForm({
   }
 
   function handleRemoveMember(member: TeamMember) {
-    if (!window.confirm(`Remove "${member.name}" from your team?`)) return;
+    setUnassignOnRemove(true);
+    setMemberToRemove(member);
+  }
+
+  function confirmRemoveMember() {
+    if (!memberToRemove) return;
+    const target = memberToRemove;
     startTransition(async () => {
-      const res = await removeTeamMemberAction(member.id);
+      const res = await removeTeamMemberAction(target.id, {
+        unassignLeads: unassignOnRemove,
+      });
       if (!res.ok) {
         showToast(res.error || "Could not remove member");
         return;
       }
-      if (editingMember?.id === member.id) setEditingMember(null);
-      showToast(`Removed ${member.name} from the team.`);
+      if (editingMember?.id === target.id) setEditingMember(null);
+      setMemberToRemove(null);
+      showToast(`Removed ${target.name} and revoked all access.`);
       router.refresh();
     });
   }
@@ -2410,6 +2424,81 @@ export function SettingsForm({
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Remove Member Confirmation Modal */}
+      {memberToRemove && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => !isPending && setMemberToRemove(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-[#0c0c0e] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/15 text-rose-300">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold text-white">Remove Team Member</h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Are you sure you want to permanently remove{" "}
+                  <strong className="text-white">{memberToRemove.name}</strong>
+                  {memberToRemove.email ? ` (${memberToRemove.email})` : ""}?
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setMemberToRemove(null)}
+                className="rounded-lg p-1 text-zinc-500 hover:bg-zinc-900 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-rose-500/20 bg-rose-950/20 p-3 text-xs text-rose-200/90 space-y-1">
+              <div>• Immediately terminates all active browser sessions and forces logout.</div>
+              <div>• Permanently deletes login credentials and revokes all niche access.</div>
+            </div>
+
+            <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={unassignOnRemove}
+                onChange={(e) => setUnassignOnRemove(e.target.checked)}
+                className="mt-0.5 rounded border-zinc-700 bg-zinc-950 accent-emerald-500"
+              />
+              <span>
+                <strong className="text-white block">Return assigned leads to Unassigned Pool</strong>
+                <span className="text-[11px] text-zinc-400">
+                  Recommended so leads assigned to {memberToRemove.name} can be reassigned to other reps.
+                </span>
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setMemberToRemove(null)}
+                className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={confirmRemoveMember}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{isPending ? "Removing…" : "Yes, Remove & Revoke Access"}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

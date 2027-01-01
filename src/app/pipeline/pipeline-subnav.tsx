@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Layers, Target, Users, Clock, BarChart3, RefreshCw, Loader2 } from "lucide-react";
@@ -26,6 +26,13 @@ export function PipelineSubNav({
   const pathname = usePathname();
   const router = useRouter();
   const [refreshing, setRefreshing] = useState(false);
+  const [optimisticHref, setOptimisticHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOptimisticHref(null);
+  }, [pathname]);
+
+  const effectivePath = optimisticHref || pathname;
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -76,17 +83,24 @@ export function PipelineSubNav({
         <div className="flex min-w-max gap-1">
           {TABS.map((tab) => {
             const Icon = tab.icon;
-            const active = tab.exact ? pathname === tab.href : pathname.startsWith(tab.href);
+            const active = tab.exact ? effectivePath === tab.href : effectivePath.startsWith(tab.href);
+            const loadingThis = optimisticHref === tab.href && pathname !== tab.href;
             return (
               <Link
                 key={tab.href}
                 href={tab.href}
+                prefetch={true}
+                onClick={() => setOptimisticHref(tab.href)}
                 className={cn(
                   "relative flex items-center gap-2 whitespace-nowrap px-3 py-2.5 text-xs font-semibold transition-colors",
                   active ? "text-white" : "text-zinc-500 hover:text-zinc-200"
                 )}
               >
-                <Icon className={cn("h-3.5 w-3.5", active ? "text-emerald-400" : "")} />
+                {loadingThis ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                ) : (
+                  <Icon className={cn("h-3.5 w-3.5", active ? "text-emerald-400" : "")} />
+                )}
                 <span>{tab.label}</span>
                 {active && (
                   <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-emerald-400" />

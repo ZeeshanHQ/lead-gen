@@ -181,13 +181,18 @@ export async function regenerateInviteTokenAction(memberId: string) {
   }
 }
 
-export async function removeTeamMemberAction(memberId: string) {
+export async function removeTeamMemberAction(
+  memberId: string,
+  opts?: { unassignLeads?: boolean }
+) {
   try {
     const db = await getDb();
     await requireOwnerOrManager(db);
     const actor = await getActor(db);
-    await removeTeamMember(db, memberId, actor);
+    await removeTeamMember(db, memberId, actor, opts);
     revalidatePath("/", "layout");
+    revalidatePath("/caller");
+    revalidatePath("/discover");
     return { ok: true };
   } catch (err: any) {
     return { ok: false, error: err.message || "Failed to remove team member" };

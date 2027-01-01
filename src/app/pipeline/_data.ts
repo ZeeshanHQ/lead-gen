@@ -71,7 +71,7 @@ export async function loadChannelBundle(
     .orderBy(desc(companies.createdAt));
 
   const ids = companyRows.map((c) => c.id);
-  const [rawAuditRows, meetingRows] =
+  const [rawAuditRows, meetingRows, scopedScores] =
     ids.length > 0
       ? await Promise.all([
           db
@@ -106,8 +106,19 @@ export async function loadChannelBundle(
             })
             .from(meetings)
             .where(inArray(meetings.companyId, ids)),
+          db
+            .select({
+              companyId: leadScores.companyId,
+              icpScore: leadScores.icpScore,
+            })
+            .from(leadScores)
+            .where(and(eq(leadScores.status, "CURRENT"), inArray(leadScores.companyId, ids))),
         ])
-      : [[], []];
+      : [[], [], []];
+
+  const scopedScoreMap = new Map<string, number | null>(
+    scopedScores.map((s) => [s.companyId, s.icpScore ?? null])
+  );
 
   const events = rawAuditRows
     .map((row) => {
@@ -137,41 +148,48 @@ export async function loadChannelBundle(
     })
     .filter((evt) => Boolean(evt.callOutcome));
 
-  const leadRows: LeadRow[] = companyRows.map((r): LeadRow => ({
-    id: r.id,
-    name: r.name,
-    address: null,
-    city: r.city,
-    state: r.state,
-    website: r.website,
-    domain: null,
-    status: r.status as LifecycleStatus,
-    phoneDisplay: r.phoneDisplay,
-    facts: (r.facts as Record<string, unknown>) ?? {},
-    icpScore: scoreMap.get(r.id) ?? null,
-    researchConfidence: null,
-    grade: null,
-    owner: null,
-    best: pickBestContact([], r.phoneDisplay),
-    hasDecisionMaker: false,
-    hasDirectContact: false,
-    evidenceCount: 0,
-    lastVerifiedAt: null,
-    stale: false,
-    neverVerified: false,
-    discoveredVia: "",
-    sources: [],
-    researchSummary: null,
-    notes: r.notes,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-    approvedAt: null,
-    assignedMemberId: r.assignedMemberId,
-    assignedMemberName: r.assignedMemberName,
-    qualificationStatus: r.qualificationStatus,
-    dealStage: r.dealStage,
-    dealValueUsd: r.dealValueUsd,
-  }));
+  const leadRows: LeadRow[] = companyRows.map((r): LeadRow => {
+    const rawFacts = (r.facts as Record<string, any>) ?? {};
+    const leanFacts: Record<string, unknown> = {};
+    for (const k of ["bleeding_ads", "google_ads", "zillow_advertiser"]) {
+      if (rawFacts[k] !== undefined) leanFacts[k] = rawFacts[k];
+    }
+    return {
+      id: r.id,
+      name: r.name,
+      address: null,
+      city: r.city,
+      state: r.state,
+      website: r.website,
+      domain: null,
+      status: r.status as LifecycleStatus,
+      phoneDisplay: r.phoneDisplay,
+      facts: leanFacts,
+      icpScore: scopedScoreMap.get(r.id) ?? scoreMap.get(r.id) ?? null,
+      researchConfidence: null,
+      grade: null,
+      owner: null,
+      best: pickBestContact([], r.phoneDisplay),
+      hasDecisionMaker: false,
+      hasDirectContact: false,
+      evidenceCount: 0,
+      lastVerifiedAt: null,
+      stale: false,
+      neverVerified: false,
+      discoveredVia: "",
+      sources: [],
+      researchSummary: null,
+      notes: r.notes,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      approvedAt: null,
+      assignedMemberId: r.assignedMemberId,
+      assignedMemberName: r.assignedMemberName,
+      qualificationStatus: r.qualificationStatus,
+      dealStage: r.dealStage,
+      dealValueUsd: r.dealValueUsd,
+    };
+  });
 
   const structuredMeetings = meetingRows.map((m) => ({
     id: m.id,
@@ -200,18 +218,7 @@ export async function loadPipelineAnalyticsData(
   const isOwnerOrManager =
     activeMember.role === "OWNER" || Boolean(activeMember.permissions.manageTeamAndSettings);
 
-  const scoresRows = await db
-    .select({
-      companyId: leadScores.companyId,
-      icpScore: leadScores.icpScore,
-    })
-    .from(leadScores)
-    .where(eq(leadScores.status, "CURRENT"));
-
   const scoreMap = new Map<string, number | null>();
-  for (const s of scoresRows) {
-    scoreMap.set(s.companyId, s.icpScore ?? null);
-  }
 
   const isCurrentMarketEmail =
     market.key === "product_marketing" || market.category === "product_marketing";
