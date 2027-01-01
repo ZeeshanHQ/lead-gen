@@ -47,7 +47,20 @@ export async function saveLeadAutopilotConfig(
   configIn: LeadAutopilotConfig,
   actor: string
 ): Promise<LeadAutopilotConfig> {
+  const existing = await getLeadAutopilotConfig(db);
+  const existingMap = new Map(existing.targets.map((t) => [t.memberId, t]));
   const clean = normalizeLeadAutopilotConfig(configIn);
+  clean.targets = clean.targets.map((t) => {
+    const prev = existingMap.get(t.memberId);
+    if (!prev) return t;
+    return {
+      ...t,
+      lastTriggeredAt: t.lastTriggeredAt || prev.lastTriggeredAt || null,
+      lastRunId: t.lastRunId || prev.lastRunId || null,
+      lastStatus: t.lastStatus && t.lastStatus !== "IDLE" ? t.lastStatus : prev.lastStatus || "IDLE",
+      lastMessage: t.lastMessage || prev.lastMessage || null,
+    };
+  });
   await setSetting(db, AUTOPILOT_SETTING_KEY, clean, actor);
   return clean;
 }
@@ -207,7 +220,31 @@ export async function runAutopilotTick(
 
     const { freshCount } = await getFreshCallerLeadCount(db, target.memberId, resolvedMarketId);
 
-    if (!opts.forceMemberId && freshCount > target.triggerBelowFresh) {
+    // Check if caller has a pre-shift PKT replenishment window (top up to full batch 1h before shift starts)
+    let inPreShiftWindow = false;
+    if (typeof target.preShiftHourPkt === "number" && Number.isFinite(target.preShiftHourPkt)) {
+      try {
+        const pktHourRaw = Number(
+          new Intl.DateTimeFormat("en-US", {
+            timeZone: "Asia/Karachi",
+            hour: "numeric",
+            hour12: false,
+          }).format(new Date())
+        );
+        const pktHour = pktHourRaw % 24;
+        const prepHour = (target.preShiftHourPkt + 23) % 24;
+        inPreShiftWindow = pktHour === prepHour || pktHour === target.preShiftHourPkt;
+      } catch {
+        inPreShiftWindow = false;
+      }
+    }
+
+    if (opts.forceMemberId && !target.enabled) {
+      target.enabled = true;
+      configDirty = true;
+    }
+
+    if (!opts.forceMemberId && freshCount > target.triggerBelowFresh && !inPreShiftWindow) {
       results.push({
         memberId: target.memberId,
         memberName: member.name,
@@ -363,6 +400,9 @@ export async function runAutopilotTick(
       concurrency: 8,
       pagesPerCompany: 3,
       effectiveRuleConfig: effectiveRule,
+      autoAssignMemberId: target.memberId,
+      autoAssignMemberName: member.name,
+      autoApproveOnQualify: target.autoApproveToCrm,
     });
 
     target.lastTriggeredAt = new Date().toISOString();

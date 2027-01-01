@@ -122,7 +122,7 @@ export function extractCompanyInfo(pages: CrawledPage[]): CompanyInfoCandidate {
   const allDiscoveredPhones: string[] = [];
 
   const JUNK_BRAND_NAME_RE =
-    /^(home|homepage|welcome|index|contact(\s+us)?|about(\s+us)?|our\s+team|meet\s+(the\s+team|our\s+agents)|agents|listings|featured\s+listings|open\s+house(\s+sign)?|information\s+about\s+brokerage\s+services|trec|privacy\s+policy|terms|untitled)$/i;
+    /^(home|homepage|welcome|index|contact(\s+us)?|about(\s+us)?|our\s+team|meet\s+(the\s+team|our\s+agents)|agents|listings|featured\s+listings|open\s+house(\s+sign)?|information\s+about\s+brokerage\s+services|trec|privacy\s+policy|terms|untitled|advanced\s+search|property\s+search|map\s+search|mls\s+search|search\s+results|search)$/i;
 
   const pickCleanBrandName = (raw: string | null | undefined): string | null => {
     if (!raw) return null;

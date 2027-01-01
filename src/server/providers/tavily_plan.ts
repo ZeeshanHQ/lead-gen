@@ -294,7 +294,7 @@ function isEditorialHeadline(text: string): boolean {
 }
 
 const GENERIC_NAME =
-  /^(home|homepage|welcome|index|official site|official website|contact us|about us|contact|about|us|roster|agents|our agents|meet our agents|team members|leadership|leadership team|meet our team|reviews|realtor reviews|real estate|services|locations|staff|meet the team|our team|customer reviews|client reviews|privacy policy|terms of service|terms of use|cookie policy|sitemap|careers|perks \+ culture|sellersbuyers|buyers and sellers|realtor|realtors|broker|brokers|listings|featured listings|search|properties|property|idx|untitled)$/i;
+  /^(home|homepage|welcome|index|official site|official website|contact us|about us|contact|about|us|roster|agents|our agents|meet our agents|team members|leadership|leadership team|meet our team|reviews|realtor reviews|real estate|services|locations|staff|meet the team|our team|customer reviews|client reviews|privacy policy|terms of service|terms of use|cookie policy|sitemap|careers|perks \+ culture|sellersbuyers|buyers and sellers|realtor|realtors|broker|brokers|listings|featured listings|search|advanced search|property search|map search|mls search|properties|property|idx|untitled)$/i;
 
 function titleCase(s: string): string {
   return s
@@ -441,7 +441,11 @@ export function isOffNicheSearchResult(input: {
       return true;
     }
 
+    const domainLooksAuthenticRe =
+      /(?:real\s*estate|realty|realtor|properties|brokerage|homes?tx|homestx)/i.test(domainLower);
+
     if (
+      !domainLooksAuthenticRe &&
       /\b(web\s*design(?:\s+agency|\s+company|\s+for|\s+services|\s+studio)?|website\s*design(?:\s+agency|\s+company)?|website\s*development\s*(?:agency|company)|custom\s*websites?\s*for|digital\s*marketing\s*(?:agency|company|services)|seo\s*(?:agency|company|services|experts|for\s+realtors|for\s+real\s+estate|for\s+contractors)|ppc\s*(?:agency|management)|social\s*media\s*marketing\s*agency|branding\s*agency|lead\s*generation\s*(?:agency|company|for)|marketing\s*(?:agency|solutions|company)\s*for\s*(?:realtors|real\s*estate|hvac|contractors|property\s*managers)|idx\s*website\s*(?:provider|builder|design)|real\s*estate\s*crm\s*(?:software|platform)|property\s*management\s*software|vacation\s*rental\s*software|real\s*estate\s*school|licensing\s*course|exam\s*prep|virtual\s*assistant\s*company|ai\s*(?:data|analytics|platform|copilot)\s*for|data\s*platform\s*for|logistics\s*(?:company|services|solutions|group|management)|freight\s*(?:broker|brokerage|forwarding|forwarder|services|company|shipping|transport)|trucking\s*(?:company|services|dispatch)|drayage|3pl\b|third[- ]party\s*logistics|supply\s*chain\s*(?:management|solutions|company)|cargo\s*(?:shipping|transport|services)|warehouse\s*(?:distribution|logistics|fulfillment)|courier\s*(?:service|company|delivery)|moving\s*(?:company|services|and\s*storage)|local\s*movers|long\s*distance\s*movers|van\s*lines|auto\s*transport|fleet\s*management|staffing\s*(?:agency|firm|company)|recruiting\s*(?:agency|firm)|accounting\s*firm|cpa\s*firm)\b/i.test(
         identityWindow
       )

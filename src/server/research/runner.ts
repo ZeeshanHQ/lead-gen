@@ -33,6 +33,9 @@ export interface CreateRunOptions {
   pagesPerCompany?: number;
   stopOnError?: boolean;
   effectiveRuleConfig?: RuleConfig;
+  autoAssignMemberId?: string | null;
+  autoAssignMemberName?: string | null;
+  autoApproveOnQualify?: boolean;
 }
 
 export interface RunCounters {
@@ -120,7 +123,12 @@ export async function createResearchRun(
     providerFilter: opts.providerFilter ?? null,
   };
 
-  const initialCounters: RunCounters & { effectiveRuleConfig?: RuleConfig } = {
+  const initialCounters: RunCounters & {
+    effectiveRuleConfig?: RuleConfig;
+    autoAssignMemberId?: string;
+    autoAssignMemberName?: string;
+    autoApproveOnQualify?: boolean;
+  } = {
     totalCandidates: 0,
     createdCompanies: 0,
     duplicatesMerged: 0,
@@ -130,6 +138,9 @@ export async function createResearchRun(
     factsRecorded: 0,
     contactsDiscovered: 0,
     ...(opts.effectiveRuleConfig ? { effectiveRuleConfig: opts.effectiveRuleConfig } : {}),
+    ...(opts.autoAssignMemberId ? { autoAssignMemberId: opts.autoAssignMemberId } : {}),
+    ...(opts.autoAssignMemberName ? { autoAssignMemberName: opts.autoAssignMemberName } : {}),
+    ...(opts.autoApproveOnQualify ? { autoApproveOnQualify: true } : {}),
   };
 
   const [run] = await db
@@ -931,6 +942,40 @@ export async function executeQueuedBatch(
     ...(currentCounters.qualifiedCompanyIds || []),
     ...newQualifiedIds,
   ];
+
+  // Progressive Auto-Pilot Delivery: immediately move newly qualified leads into the caller's CRM queue batch-by-batch!
+  const autoAssignMemberId = (currentCounters as any).autoAssignMemberId as string | undefined;
+  const autoAssignMemberName = (currentCounters as any).autoAssignMemberName as string | undefined;
+  const autoApproveOnQualify = Boolean((currentCounters as any).autoApproveOnQualify);
+  if (autoAssignMemberId && newQualifiedIds.length > 0) {
+    try {
+      if (autoApproveOnQualify) {
+        const { approveCompaniesBatch } = await import("../repo/approvals");
+        await approveCompaniesBatch(db, newQualifiedIds, {
+          actor: runActor,
+          note: `Auto-Pilot live top-up (${minScoreTarget}+ ICP)`,
+          assignedMemberId: autoAssignMemberId,
+          assignedMemberName: autoAssignMemberName || autoAssignMemberId,
+          marketId: run.marketId ?? undefined,
+        });
+      } else {
+        await db
+          .update(companies)
+          .set({
+            assignedMemberId: autoAssignMemberId,
+            assignedMemberName: autoAssignMemberName || autoAssignMemberId,
+          })
+          .where(
+            and(
+              inArray(companies.id, newQualifiedIds),
+              or(isNull(companies.assignedMemberId), eq(companies.assignedMemberId, ""))
+            )
+          );
+      }
+    } catch (progErr) {
+      console.warn("Non-fatal progressive auto-assign error:", progErr);
+    }
+  }
 
   const updatedCounters: RunCounters = {
     ...currentCounters,

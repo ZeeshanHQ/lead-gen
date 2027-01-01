@@ -77,6 +77,7 @@ const ENTITY_AND_JUNK_WORDS = new Set([
   "welcome", "read", "more", "click", "here", "view", "see", "meet", "join", "joins", "follow", "share",
   "work", "with", "us", "get", "know", "me", "you", "our", "your", "my", "we", "who", "what", "how", "why",
   "experience", "experienced", "visionary", "passion", "passionate", "genuine", "connect", "let", "lets",
+  "pioneer", "pioneers", "hard", "working", "dedicated", "trusted", "committed", "driven", "reliable",
   "make", "offer", "landmark", "clears", "congress", "common", "consumer", "controlled",
   "showings", "available", "several", "culture", "anytime", "cancel", "understanding", "knowledge",
   "transition", "education", "standards", "standard", "preparedness", "excellence", "utopia",

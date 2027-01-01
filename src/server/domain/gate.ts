@@ -486,7 +486,7 @@ export function isJunkWebpageLeadName(name: string | null | undefined): boolean 
   ) {
     return true;
   }
-  return /^(home|homepage|welcome|index|contact\s+us|about\s+us|featured\s+listings|listings|sellersbuyers|agents|our\s+agents|roster|untitled)$/i.test(
+  return /^(home|homepage|welcome|index|contact\s+us|about\s+us|featured\s+listings|listings|sellersbuyers|agents|our\s+agents|roster|untitled|advanced\s+search|property\s+search|map\s+search|mls\s+search|search)$/i.test(
     trimmed
   );
 }

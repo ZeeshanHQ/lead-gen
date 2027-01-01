@@ -53,6 +53,7 @@ import {
   saveIcpPresetAction,
   deleteIcpPresetAction,
   parseIcpBriefAction,
+  getAutopilotDashboardAction,
   saveAutopilotConfigAction,
   triggerAutopilotNowAction,
   type SavedIcpPreset,
@@ -342,6 +343,7 @@ export function LeadProspector({
     };
   });
   const [savingAutopilot, setSavingAutopilot] = useState(false);
+  const [autopilotSavedFeedback, setAutopilotSavedFeedback] = useState(false);
   const [runningAutopilotKey, setRunningAutopilotKey] = useState<string | null>(null);
   const [showAutopilotPanel, setShowAutopilotPanel] = useState<boolean>(() =>
     Boolean(
@@ -1492,6 +1494,7 @@ export function LeadProspector({
     const payload = overrideCfg || autopilotDraft;
     if (!payload) return;
     setSavingAutopilot(true);
+    setAutopilotSavedFeedback(false);
     setErrorMsg(null);
     const res = await saveAutopilotConfigAction(payload);
     setSavingAutopilot(false);
@@ -1512,38 +1515,162 @@ export function LeadProspector({
               minIcpScore: 75,
               autoApproveToCrm: true,
               cooldownMinutes: 20,
+              preShiftHourPkt: null,
               lastStatus: "IDLE",
             }
         ),
       });
+      setAutopilotSavedFeedback(true);
+      setTimeout(() => setAutopilotSavedFeedback(false), 3500);
       setSuccessBanner(
         res.snapshot.config.masterEnabled
-          ? "Autonomous Auto-Pilot saved & ARMED! Enabled callers will automatically stay topped up 24/7 even when you are offline."
-          : "Auto-Pilot configuration saved (currently paused)."
+          ? "Auto-Pilot ON & Saved! Enabled callers are monitored 24/7 (including offline & pre-shift) with your active ICP filters."
+          : "Auto-Pilot rules saved (Master Switch is OFF)."
       );
     } else {
       setErrorMsg(res.error || "Failed to save Auto-Pilot settings.");
     }
   };
 
+  const attachLiveRunPolling = (runId: string, batchTarget: number, label: string, refreshAutopilot = false) => {
+    setActiveRunId(runId);
+    setIsRunningDiscovery(true);
+    setShowTerminal(true);
+    setElapsedSeconds(0);
+    setLiveCounters({
+      scanned: 0,
+      inspected: 0,
+      rejected: 0,
+      approved: 0,
+      target: batchTarget,
+    });
+    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+
+    const nowTime = new Date().toTimeString().split(" ")[0] || "00:00:00";
+    setTerminalLogs([
+      {
+        id: `init_${Date.now()}`,
+        runId,
+        seq: 0,
+        timestamp: nowTime,
+        isoTime: new Date().toISOString(),
+        level: "info",
+        stage: "INIT",
+        message: `${label} launched (Target: ${batchTarget} verified leads)...`,
+      },
+    ]);
+    timerIntervalRef.current = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+
+    let lastSeenIso = "";
+    let isPolling = false;
+    let apTickCounter = 0;
+    const poll = async () => {
+      if (isPolling) return;
+      isPolling = true;
+      try {
+        let data: any = null;
+        try {
+          const r = await fetch(
+            `/api/discover/status?runId=${runId}${lastSeenIso ? `&since=${encodeURIComponent(lastSeenIso)}` : ""}`,
+            { cache: "no-store" }
+          );
+          if (r.ok) data = await r.json();
+        } catch {}
+        if (!data || !data.ok) {
+          data = await getDiscoveryProgressAction(runId, lastSeenIso);
+        }
+        if (data && data.ok) {
+          if (data.logs && data.logs.length > 0) {
+            setTerminalLogs((prev) => {
+              const existingIds = new Set(prev.map((l) => l.id));
+              const newItems = data.logs.filter((l: any) => !existingIds.has(l.id));
+              return [...prev, ...newItems];
+            });
+            lastSeenIso = data.logs[data.logs.length - 1].isoTime;
+          }
+          const scanned = data.counters?.totalCandidates || 0;
+          const inspected = data.counters?.completedJobs || 0;
+          const approved = data.counters?.approvedCount || 0;
+          setLiveCounters({
+            scanned,
+            inspected,
+            rejected: Math.max(0, scanned - approved),
+            approved,
+            target: batchTarget,
+          });
+          apTickCounter++;
+          if (refreshAutopilot && apTickCounter % 2 === 0) {
+            getAutopilotDashboardAction().then((ap) => {
+              if (ap.ok && ap.snapshot) setAutopilotSnap(ap.snapshot);
+            }).catch(() => {});
+          }
+          if (data.isFinished) {
+            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+            if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+            setIsRunningDiscovery(false);
+            setRunningAutopilotKey(null);
+            if (refreshAutopilot) {
+              getAutopilotDashboardAction().then((ap) => {
+                if (ap.ok && ap.snapshot) setAutopilotSnap(ap.snapshot);
+              }).catch(() => {});
+            }
+            if (data.status === "FAILED" || data.lastError) {
+              setErrorMsg(data.lastError || "Discovery stopped: Search provider limit reached or run failed.");
+            } else {
+              setSuccessBanner(
+                `${label} finished: ${approved} verified leads qualified and pushed straight to the CRM queue!`
+              );
+            }
+          }
+        }
+      } catch {} finally {
+        isPolling = false;
+      }
+    };
+    void poll();
+    pollIntervalRef.current = setInterval(poll, 1500);
+  };
+
   const handleTriggerAutopilotNow = async (memberId: string) => {
     setRunningAutopilotKey(memberId);
     setErrorMsg(null);
     if (autopilotDraft) {
-      await saveAutopilotConfigAction(autopilotDraft);
+      const updatedTargets = autopilotDraft.targets.map((t) =>
+        t.memberId === memberId ? { ...t, enabled: true } : t
+      );
+      const nextDraft: LeadAutopilotConfig = {
+        masterEnabled: true,
+        targets: updatedTargets,
+      };
+      setAutopilotDraft(nextDraft);
+      await saveAutopilotConfigAction(nextDraft);
     }
     const res = await triggerAutopilotNowAction(memberId);
-    setRunningAutopilotKey(null);
     if (res.ok) {
       if ((res as any).snapshot) {
         setAutopilotSnap((res as any).snapshot);
       }
       const firstResult = (res as any).results?.[0];
+      if (firstResult?.runId) {
+        const t = autopilotDraft?.targets.find((x) => x.memberId === memberId);
+        attachLiveRunPolling(
+          firstResult.runId,
+          t?.targetBatchCount || 100,
+          `Auto-Pilot (${firstResult.memberName || "Caller"})`,
+          true
+        );
+      } else {
+        setRunningAutopilotKey(null);
+      }
       setSuccessBanner(
         firstResult?.message ||
-          "Auto-Pilot refill launched! Verified leads matching the caller's ICP score will load directly into their Leads CRM queue."
+          "Auto-Pilot refill launched! Qualified leads are now streaming straight into the caller's CRM queue."
       );
     } else {
+      setRunningAutopilotKey(null);
       setErrorMsg(res.error || "Failed to trigger Auto-Pilot refill.");
     }
   };
@@ -2961,14 +3088,14 @@ export function LeadProspector({
                       className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border ${
                         autopilotDraft.masterEnabled
                           ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
-                          : "bg-zinc-800 text-zinc-400 border-zinc-700"
+                          : "bg-amber-500/10 text-amber-300 border-amber-500/30"
                       }`}
                     >
-                      {autopilotDraft.masterEnabled ? "24/7 Active (Even Offline)" : "Paused"}
+                      {autopilotDraft.masterEnabled ? "24/7 Active (Even Offline)" : "Auto-Pilot OFF"}
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-400">
-                    Automatically detects when a caller&apos;s untouched leads hit zero (or below threshold), runs your saved ICP rules in the background, and loads verified 75+/80+ leads straight into their CRM queue.
+                    Automatically detects when a caller&apos;s untouched leads hit zero (or before shift starts), runs your saved ICP rules in the background, and loads verified 75+/80+ leads straight into their CRM queue.
                   </p>
                 </div>
               </div>
@@ -2977,20 +3104,26 @@ export function LeadProspector({
                 <button
                   type="button"
                   onClick={() => {
-                    const nextCfg = {
+                    const nextMaster = !autopilotDraft.masterEnabled;
+                    const noneEnabled = autopilotDraft.targets.every((t) => !t.enabled);
+                    const nextCfg: LeadAutopilotConfig = {
                       ...autopilotDraft,
-                      masterEnabled: !autopilotDraft.masterEnabled,
+                      masterEnabled: nextMaster,
+                      targets:
+                        nextMaster && noneEnabled
+                          ? autopilotDraft.targets.map((t) => ({ ...t, enabled: true }))
+                          : autopilotDraft.targets,
                     };
                     setAutopilotDraft(nextCfg);
                     void handleSaveAutopilotConfig(nextCfg);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
                     autopilotDraft.masterEnabled
                       ? "bg-emerald-500 text-black border-emerald-400 hover:bg-emerald-400"
                       : "bg-zinc-900 text-zinc-200 border-zinc-700 hover:bg-zinc-800"
                   }`}
                 >
-                  {autopilotDraft.masterEnabled ? "Auto-Pilot ON" : "Turn Auto-Pilot ON"}
+                  {autopilotDraft.masterEnabled ? "Auto-Pilot: ON" : "Turn Auto-Pilot ON"}
                 </button>
                 <button
                   type="button"
@@ -3021,13 +3154,18 @@ export function LeadProspector({
                         className="p-3 rounded-xl bg-black/60 border border-white/[0.08] flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs"
                       >
                         <div className="flex items-start sm:items-center gap-3 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={t.enabled}
-                            onChange={(e) => updateAutopilotTarget(caller.memberId, { enabled: e.target.checked })}
-                            className="h-4 w-4 accent-emerald-500 rounded cursor-pointer shrink-0 mt-0.5 sm:mt-0"
-                            title="Enable auto-refill for this caller"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => updateAutopilotTarget(caller.memberId, { enabled: !t.enabled })}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition shrink-0 cursor-pointer ${
+                              t.enabled
+                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                                : "bg-zinc-900 text-zinc-500 border-zinc-700 hover:text-zinc-300"
+                            }`}
+                            title="Toggle autonomous refill monitoring for this caller"
+                          >
+                            {t.enabled ? "Auto: ON" : "Auto: OFF"}
+                          </button>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-white">{caller.memberName}</span>
@@ -3128,6 +3266,26 @@ export function LeadProspector({
                             </select>
                           )}
 
+                          <label className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-400">
+                            <span>Shift</span>
+                            <select
+                              value={t.preShiftHourPkt === null || t.preShiftHourPkt === undefined ? "" : String(t.preShiftHourPkt)}
+                              onChange={(e) =>
+                                updateAutopilotTarget(caller.memberId, {
+                                  preShiftHourPkt: e.target.value === "" ? null : Number(e.target.value),
+                                })
+                              }
+                              className="bg-black border border-zinc-700 rounded px-1.5 py-0.5 text-white font-semibold"
+                            >
+                              <option value="">24/7 Anytime</option>
+                              <option value="20">Before 8 PM PKT</option>
+                              <option value="21">Before 9 PM PKT</option>
+                              <option value="22">Before 10 PM PKT</option>
+                              <option value="23">Before 11 PM PKT</option>
+                              <option value="0">Before 12 AM PKT</option>
+                            </select>
+                          </label>
+
                           <button
                             type="button"
                             disabled={isRunningNow}
@@ -3149,6 +3307,11 @@ export function LeadProspector({
                 )}
 
                 <div className="flex items-center justify-end gap-2 pt-1">
+                  {autopilotSavedFeedback && (
+                    <span className="text-[11px] font-bold text-emerald-400 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+                      ✓ Rules Saved Successfully
+                    </span>
+                  )}
                   <button
                     type="button"
                     disabled={savingAutopilot}

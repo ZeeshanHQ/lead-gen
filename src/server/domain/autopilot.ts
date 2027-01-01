@@ -13,6 +13,8 @@ export interface CallerAutopilotTarget {
   autoApproveToCrm: boolean;
   /** Minimum minutes between automatic discovery cycles for safety. */
   cooldownMinutes: number;
+  /** Optional PKT (UTC+5) hour (0-23) when caller starts shift — Auto-Pilot tops up 1h before shift even above trigger threshold. */
+  preShiftHourPkt?: number | null;
   lastTriggeredAt?: string | null;
   lastRunId?: string | null;
   lastStatus?: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED" | "EXHAUSTED" | null;
@@ -49,6 +51,10 @@ export function normalizeLeadAutopilotConfig(raw: unknown): LeadAutopilotConfig 
     const batchRaw = Number(item.targetBatchCount);
     const scoreRaw = Number(item.minIcpScore);
     const cooldownRaw = Number(item.cooldownMinutes);
+    const shiftHourRaw =
+      item.preShiftHourPkt === null || item.preShiftHourPkt === undefined || item.preShiftHourPkt === ""
+        ? null
+        : Number(item.preShiftHourPkt);
 
     cleanTargets.push({
       memberId: item.memberId.trim(),
@@ -60,6 +66,10 @@ export function normalizeLeadAutopilotConfig(raw: unknown): LeadAutopilotConfig 
       minIcpScore: Number.isFinite(scoreRaw) ? Math.max(40, Math.min(95, Math.round(scoreRaw))) : 75,
       autoApproveToCrm: item.autoApproveToCrm !== false,
       cooldownMinutes: Number.isFinite(cooldownRaw) ? Math.max(5, Math.min(1440, Math.round(cooldownRaw))) : 20,
+      preShiftHourPkt:
+        shiftHourRaw !== null && Number.isFinite(shiftHourRaw)
+          ? Math.max(0, Math.min(23, Math.round(shiftHourRaw)))
+          : null,
       lastTriggeredAt: typeof item.lastTriggeredAt === "string" ? item.lastTriggeredAt : null,
       lastRunId: typeof item.lastRunId === "string" ? item.lastRunId : null,
       lastStatus:
