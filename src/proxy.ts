@@ -13,6 +13,7 @@ const PUBLIC_PREFIXES = [
   "/api/health",
   "/api/dialer/webhook",
   "/api/calendly/webhook",
+  "/api/discover/autopilot",
   "/api/instantly/sync",
   "/api/instantly/webhook",
 ];
