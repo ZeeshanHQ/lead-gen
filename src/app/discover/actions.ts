@@ -1469,8 +1469,15 @@ export async function saveAutopilotConfigAction(config: import("@/server/domain/
     const {
       saveLeadAutopilotConfig,
       getAutopilotDashboardSnapshot,
+      runAutopilotTick,
     } = await import("@/server/research/autopilot");
-    await saveLeadAutopilotConfig(db, config, activeMember.name || "Owner");
+    const saved = await saveLeadAutopilotConfig(db, config, activeMember.name || "Owner");
+    if (saved.masterEnabled && saved.targets.some((t) => t.enabled)) {
+      void runAutopilotTick(db, {
+        actor: `${activeMember.name || "Owner"} (Auto-Pilot ON)`,
+        waitForCompletion: false,
+      }).catch((e) => console.warn("[Auto-Pilot Instant Kick Error]:", e));
+    }
     const snapshot = await getAutopilotDashboardSnapshot(db, market?.id);
     revalidatePath("/discover");
     return { ok: true, snapshot };

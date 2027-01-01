@@ -15,6 +15,8 @@ export interface CallerAutopilotTarget {
   cooldownMinutes: number;
   /** Optional PKT (UTC+5) hour (0-23) when caller starts shift — Auto-Pilot tops up 1h before shift even above trigger threshold. */
   preShiftHourPkt?: number | null;
+  /** Track whether current refill cycle actually reached targetBatchCount (prevents partial 18/100 stalls). */
+  cycleTargetMet?: boolean;
   lastTriggeredAt?: string | null;
   lastRunId?: string | null;
   lastStatus?: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED" | "EXHAUSTED" | null;
@@ -70,6 +72,7 @@ export function normalizeLeadAutopilotConfig(raw: unknown): LeadAutopilotConfig 
         shiftHourRaw !== null && Number.isFinite(shiftHourRaw)
           ? Math.max(0, Math.min(23, Math.round(shiftHourRaw)))
           : null,
+      cycleTargetMet: Boolean(item.cycleTargetMet),
       lastTriggeredAt: typeof item.lastTriggeredAt === "string" ? item.lastTriggeredAt : null,
       lastRunId: typeof item.lastRunId === "string" ? item.lastRunId : null,
       lastStatus:

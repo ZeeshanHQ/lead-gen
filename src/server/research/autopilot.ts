@@ -53,9 +53,14 @@ export async function saveLeadAutopilotConfig(
   const clean = normalizeLeadAutopilotConfig(configIn);
   clean.targets = clean.targets.map((t) => {
     const prev = existingMap.get(t.memberId);
-    if (!prev) return t;
+    if (!prev) return { ...t, cycleTargetMet: false };
+    const reEnabledOrRaised =
+      (!prev.enabled && t.enabled) ||
+      (!existing.masterEnabled && clean.masterEnabled && t.enabled) ||
+      t.targetBatchCount > prev.targetBatchCount;
     return {
       ...t,
+      cycleTargetMet: reEnabledOrRaised ? false : Boolean(prev.cycleTargetMet),
       lastTriggeredAt: t.lastTriggeredAt || prev.lastTriggeredAt || null,
       lastRunId: t.lastRunId || prev.lastRunId || null,
       lastStatus: t.lastStatus && t.lastStatus !== "IDLE" ? t.lastStatus : prev.lastStatus || "IDLE",
@@ -245,7 +250,13 @@ export async function runAutopilotTick(
       configDirty = true;
     }
 
-    if (!opts.forceMemberId && freshCount > target.triggerBelowFresh && !inPreShiftWindow) {
+    if (freshCount <= target.triggerBelowFresh && target.cycleTargetMet) {
+      target.cycleTargetMet = false;
+      configDirty = true;
+    }
+
+    const needsContinuationFill = target.cycleTargetMet !== true && freshCount < target.targetBatchCount;
+    if (!opts.forceMemberId && freshCount > target.triggerBelowFresh && !inPreShiftWindow && !needsContinuationFill) {
       results.push({
         memberId: target.memberId,
         memberName: member.name,
@@ -261,6 +272,10 @@ export async function runAutopilotTick(
 
     const neededCount = Math.max(0, Math.min(200, target.targetBatchCount - freshCount));
     if (neededCount === 0) {
+      if (!target.cycleTargetMet) {
+        target.cycleTargetMet = true;
+        configDirty = true;
+      }
       results.push({
         memberId: target.memberId,
         memberName: member.name,
@@ -303,10 +318,11 @@ export async function runAutopilotTick(
       continue;
     }
 
-    // Respect cooldown unless Owner explicitly clicked Top Up Now
+    // Respect cooldown unless Owner explicitly clicked Top Up Now or cycle is still filling toward target
     if (!opts.forceMemberId && target.lastTriggeredAt) {
       const elapsedMs = Date.now() - new Date(target.lastTriggeredAt).getTime();
-      const cooldownMs = Math.max(5, target.cooldownMinutes || 20) * 60_000;
+      const cooldownMinutes = needsContinuationFill ? 4 : Math.max(5, target.cooldownMinutes || 20);
+      const cooldownMs = cooldownMinutes * 60_000;
       if (Number.isFinite(elapsedMs) && elapsedMs < cooldownMs) {
         results.push({
           memberId: target.memberId,
@@ -369,6 +385,7 @@ export async function runAutopilotTick(
     const remainingNeeded = Math.max(0, neededCount - assignedSoFar);
     if (remainingNeeded === 0) {
       const nowIso = new Date().toISOString();
+      target.cycleTargetMet = true;
       target.lastTriggeredAt = nowIso;
       target.lastStatus = "COMPLETED";
       target.lastMessage = `Assigned ${assignedSoFar} existing ${effectiveMinScore}+ ICP leads from staging to ${member.name}.`;
@@ -465,6 +482,10 @@ export async function runAutopilotTick(
         const latestCfg = await getLeadAutopilotConfig(db);
         const updTarget = latestCfg.targets.find((t) => t.memberId === target.memberId);
         if (updTarget) {
+          const afterCheck = await getFreshCallerLeadCount(db, target.memberId, resolvedMarketId).catch(() => ({
+            freshCount: freshCount + totalAdded,
+          }));
+          updTarget.cycleTargetMet = afterCheck.freshCount >= updTarget.targetBatchCount;
           updTarget.lastStatus =
             runFailedReason && totalAdded === 0
               ? "FAILED"
